@@ -1,0 +1,76 @@
+{
+  "name": "mission-control",
+  "version": "0.3.0",
+  "description": "Never leave a Claude session waiting. See every Claude Code session on your machine, what each one needs from you, and answer it from any terminal.",
+  "author": {
+    "name": "Mission Control contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "dashboard",
+    "sessions",
+    "productivity",
+    "multi-session",
+    "decisions",
+    "notifications"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "notifications": {
+      "type": "boolean",
+      "title": "Desktop notifications",
+      "description": "Send a system notification when a session starts waiting on you or a conflict appears.",
+      "default": true
+    },
+    "shareContext": {
+      "type": "boolean",
+      "title": "Tell sessions about each other",
+      "description": "Before your prompts, give each session a short note on what the other sessions are changing and your recent decisions, so they avoid conflicts.",
+      "default": true
+    },
+    "askFormat": {
+      "type": "boolean",
+      "title": "Ask decisions in a standalone format",
+      "description": "Ask every session to write questions with the situation, options and outcomes, a recommendation, and whether the choice can be undone.",
+      "default": true
+    },
+    "detectConflicts": {
+      "type": "boolean",
+      "title": "Look for conflicts between sessions",
+      "description": "After any session changes, compare all sessions and your decisions for real conflicts. Uses one larger-model call per change.",
+      "default": true
+    },
+    "summaryModel": {
+      "type": "string",
+      "title": "Model for session summaries",
+      "description": "The model that summarizes each session. A small, fast model keeps it cheap.",
+      "default": "haiku"
+    },
+    "conflictModel": {
+      "type": "string",
+      "title": "Model for conflict checks",
+      "description": "The model that compares sessions for conflicts.",
+      "default": "sonnet"
+    },
+    "autoProceedMinutes": {
+      "type": "number",
+      "title": "Go ahead with the recommendation after (minutes)",
+      "description": "When a session asks a question that's easy to undo and nobody answers in this many minutes, it goes ahead with its own recommendation and logs it as provisional. 0 turns this off. One-way choices always wait.",
+      "default": 0
+    },
+    "remindAfterMinutes": {
+      "type": "number",
+      "title": "Remind me after (minutes)",
+      "description": "Notify again when a session has been waiting on you this long. 0 turns reminders off.",
+      "default": 15
+    },
+    "bandHotkeys": {
+      "type": "boolean",
+      "title": "Answer with number keys",
+      "description": "Show the top question's options above your prompt in every session, answerable with 1-4 when the session you're in isn't waiting on you itself.",
+      "default": true
+    }
+  },
+  "homepage": "https://github.com/SamuelSHernandez/mission-control",
+  "repository": "https://github.com/SamuelSHernandez/mission-control"
+}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 150" width="960" height="150" role="img" aria-label="A terminal: above the prompt, a line says one session needs you and shows its options with number keys">
+  <title>The line above your prompt (illustration)</title>
+  <style>
+    .bg{fill:#14161a}.m{font:400 15px "SF Mono",ui-monospace,Menlo,Consolas,monospace;fill:#c9ced4}.dim{fill:#7d858e}.warn{fill:#e0a64e;font-weight:700}.key{fill:#8ab4f8}.rule{stroke:#2e3238}
+  </style>
+  <rect class="bg" width="960" height="150" rx="12"/>
+  <circle cx="22" cy="20" r="6" fill="#3a3f46"/><circle cx="42" cy="20" r="6" fill="#3a3f46"/><circle cx="62" cy="20" r="6" fill="#3a3f46"/>
+  <text class="m" x="24" y="60"><tspan class="warn">● 1 needs you</tspan><tspan class="dim"> · Checkout fixes: Which problem should be fixed first?</tspan><tspan class="dim" x="880">[ /mc ]</tspan></text>
+  <text class="m" x="24" y="86"><tspan class="key">1:</tspan> Retry failed payments   <tspan class="key">2:</tspan> Shorten the timeout</text>
+  <line class="rule" x1="24" y1="104" x2="936" y2="104"/>
+  <text class="m" x="24" y="132">❯ <tspan class="dim">press 1 or 2 to answer that session from here</tspan></text>
+</svg>

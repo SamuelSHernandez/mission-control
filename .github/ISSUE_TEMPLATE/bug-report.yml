@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Mission Control doesn't work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open two sessions\n2. ..."
+  - type: input
+    id: version
+    attributes:
+      label: Claude Code version
+      placeholder: Run `claude --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where were you using it?
+      options: [Terminal, VS Code extension, Claude desktop app, Several]
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: "Please don't paste transcripts or anything private. For security issues, use the Security tab's private report instead."
