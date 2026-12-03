@@ -1,12 +1,15 @@
 // The two drawings: the line above the prompt, and the board pane.
-import type { EngineInterface as Engine, RenderElement, RenderInput } from 'claude-code'
+import type { EngineInterface as Engine, RenderElement, RenderInput, ThemeKey } from 'claude-code'
 import type { Ask, Board, Conflict, Decision, Project, View } from '../types'
-import { answerConflict, answerProject, openBoard, send } from './actions'
+import { answerConflict, answerProject, markSeen, openBoard, send, togglePin } from './actions'
 import { ORDER, STATE_LABEL, STATE_THEME, decisionsChartSvg, ringSvg } from './look'
 import { PHASES, readBoard, readView, rt, updateView } from './state'
 import { addTask, removeTask } from './queue'
 import { tick } from './sync'
 import { byWaiting, dayLabel, timeLabel } from './util'
+import { colorOf, labelOf, repoOf } from './identity'
+import { stuckReason } from './health'
+import { jumpTo } from './jump'
 
 // Something waiting on the person: a conflict, or one session's question.
 type Item = { kind: 'conflict'; c: Conflict; waitMs: null } | { kind: 'ask'; p: Project; waitMs: number | null }
@@ -53,7 +56,15 @@ export async function renderBand($: Engine, e: RenderInput<'AbovePrompt'>, next:
       {top ? (
         <Text wrap="truncate-end">
           <Text color={b.conflicts.length ? 'error' : 'warning'} bold>● {n} need{n === 1 ? 's' : ''} you</Text>
-          <Text dimColor> · {top.kind === 'conflict' ? `⚠ ${top.c.q}` : `${top.p.project}: ${askOf(top).q}`}</Text>
+          {top.kind === 'conflict' ? (
+            <Text dimColor> · ⚠ {top.c.q}</Text>
+          ) : (
+            <Text>
+              <Text dimColor> · </Text>
+              <Text color={colorOf(top.p.sessionId)} bold>{top.p.project}</Text>
+              <Text dimColor>: {askOf(top).q}</Text>
+            </Text>
+          )}
         </Text>
       ) : (
         <Text dimColor wrap="truncate-end">✓ Nothing needs you · {others.length} other session{others.length === 1 ? '' : 's'}, {working} working</Text>
@@ -67,6 +78,40 @@ export async function renderBand($: Engine, e: RenderInput<'AbovePrompt'>, next:
         ))}
       </Box>
     )}
+    </Box>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The status line: which work this window is
+// ---------------------------------------------------------------------------
+
+// What the session is doing on its own color, then its repository, so windows
+// side by side tell apart at a glance; the watch tower says it is the tower. A statusLine command of the person's
+// own, and what other mods draw here, keep their rows under this one.
+export async function renderStatusLine($: Engine, e: RenderInput<'StatusLine'>, next: (e: RenderInput<'StatusLine'>) => Promise<RenderElement>) {
+  if (!rt.settings.sessionLabel) return next(e)
+  const b = await readBoard($)
+  const { Box, Text } = $.ui.resolve(e)
+  // The watch tower is not one of the sessions: it says what it is.
+  const line = rt.isTower ? (
+    <Text wrap="truncate-end">
+      <Text backgroundColor="#e6e6e6" color="#111111" bold> ◆ Mission Control </Text>
+      <Text dimColor> watching {b.projects.length} session{b.projects.length === 1 ? '' : 's'}</Text>
+    </Text>
+  ) : (() => {
+    const { name, repo } = labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd)
+    return (
+      <Text wrap="truncate-end">
+        <Text backgroundColor={colorOf(rt.me)} color="#111111" bold> {name} </Text>
+        {repo && <Text color={colorOf(rt.me)}> {repo}</Text>}
+      </Text>
+    )
+  })()
+  return (
+    <Box flexDirection="column">
+      {line}
+      {await next(e)}
     </Box>
   )
 }
@@ -174,7 +219,7 @@ function askCard($: Engine, ui: Ui, item: Item, showMeta: boolean, hotkeys = fal
     <Box flexDirection="column" gap="sm" borderStyle="round" borderColor={isConflict ? 'error' : 'warning'} padding={1}>
       <Box flexDirection="row" gap="md" flexWrap="wrap">
         <Text color={isConflict ? 'error' : 'warning'} weight="semibold" size="caption">{isConflict ? '⚠ CONFLICT' : '● NEXT DECISION'}</Text>
-        <Text weight="semibold" size="caption">{who}</Text>
+        <Text weight="semibold" size="caption" color={item.kind === 'ask' ? colorOf(item.p.sessionId) : undefined}>{who}</Text>
         {showMeta && (
           <Text dimColor size="caption">
             {item.waitMs !== null ? `waiting ${minutes(ui.now - item.waitMs)}` : ''}
@@ -278,11 +323,21 @@ function decisionsChart(ui: Ui, ds: Decision[]) {
   )
 }
 
-function section(ui: Ui, label: string, children: RenderElement | RenderElement[]) {
+// Each kind of section keeps one color wherever it shows, so the eye finds
+// it before reading: what's happening now in the session's state color, the
+// goal blue, decisions purple, progress green, what's queued orange.
+type Tone = ThemeKey
+const TONE = { goal: 'suggestion', decided: 'permission', progress: 'success', next: 'claude' } as const satisfies Record<string, Tone>
+
+function section(ui: Ui, label: string, children: RenderElement | RenderElement[], tone?: Tone) {
   const { Box, Text } = ui.el
   return (
     <Box flexDirection="column" gap="xs">
-      <Text dimColor size="caption" weight="semibold">{label}</Text>
+      {tone ? (
+        <Text size="caption" weight="semibold"><Text backgroundColor={tone} color="inverseText" bold> {label} </Text></Text>
+      ) : (
+        <Text dimColor size="caption" weight="semibold">{label}</Text>
+      )}
       {children}
     </Box>
   )
@@ -311,31 +366,41 @@ function detail($: Engine, ui: Ui, p: Project) {
       <Box flexDirection="row" gap="md" alignItems="center">
         {ring(ui, p, 72)}
         <Box flexDirection="column" flexShrink={1}>
-          <Text size="title" weight="semibold">{p.project}</Text>
+          <Text size="title" weight="semibold"><Text backgroundColor={colorOf(p.sessionId)} color="#111111" bold> {p.project} </Text></Text>
           <Text color={STATE_THEME[p.state]} weight="medium">● {STATE_LABEL[p.state]}</Text>
-          <Text dimColor size="caption">Session: {p.title}</Text>
+          <Text dimColor size="caption">{repoOf(p.cwd) || 'home folder'} · {p.title}</Text>
+          {activityLine(ui.b, p) && <Text color="claude" size="caption">⑂ {activityLine(ui.b, p)}</Text>}
         </Box>
+        <Button key={`go-d-${p.sessionId}`} label="Go to its terminal" onPress={() => goTo($, p)} />
       </Box>
+      {stuckReason(p, ui.b.activity[p.sessionId], ui.now) && (
+        <Text color="error" weight="semibold"><Text backgroundColor="error" color="inverseText" bold> LOOKS STUCK </Text> {stuckReason(p, ui.b.activity[p.sessionId], ui.now)}</Text>
+      )}
       <Text size="footnote">
         {PHASES.map((s, i) => (
-          <Text weight={i === p.phase ? 'bold' : 'regular'} dimColor={i !== p.phase}>{s}{i < PHASES.length - 1 ? '  ›  ' : ''}</Text>
+          <Text color={i < p.phase ? 'success' : i === p.phase ? STATE_THEME[p.state] : undefined} weight={i === p.phase ? 'bold' : 'regular'} dimColor={i > p.phase}>
+            {i < p.phase ? '✓ ' : i === p.phase ? '● ' : ''}{s}{i < PHASES.length - 1 ? '  ›  ' : ''}
+          </Text>
         ))}
       </Text>
-      {items.length ? items.map(it => askCard($, ui, it, false)) : <Text>{p.next}</Text>}
-      {p.goal && section(ui, 'GOAL', <Text>{p.goal}</Text>)}
+      {items.length ? items.map(it => askCard($, ui, it, false)) : section(ui, 'NOW', <Text color={STATE_THEME[p.state]}>{p.next}</Text>, STATE_THEME[p.state])}
+      {p.goal && section(ui, 'GOAL', <Text>{p.goal}</Text>, TONE.goal)}
       {decided.length > 0 &&
         section(ui, 'DECIDED', decided.map(d => (
           <Box key={`dd-${d.id}`} flexDirection="column">
             <Text dimColor size="footnote">{d.q}</Text>
-            <Text weight="medium">→ {d.choice}{d.reversible ? '' : '  (one-way)'}</Text>
+            <Text weight="semibold">
+              <Text color={TONE.decided}>→ </Text>{d.choice}
+              {d.reversible ? <Text color="success" size="footnote">  ↺ reversible</Text> : <Text color="error" size="footnote">  →| one-way</Text>}
+            </Text>
             {d.why && <Text dimColor size="footnote">Because: {d.why}</Text>}
           </Box>
-        )))}
-      {p.since.length > 0 && section(ui, 'RECENT PROGRESS', p.since.map(s => <Text>· {s}</Text>))}
+        )), TONE.decided)}
+      {p.since.length > 0 && section(ui, 'RECENT PROGRESS', p.since.map(s => <Text><Text color={TONE.progress}>✓ </Text>{s}</Text>), TONE.progress)}
       {section(ui, 'UP NEXT', [
         ...(ui.b.queues[p.sessionId] ?? []).map((t, i) => (
           <Box key={`q-${t.id}`} flexDirection="row" gap="sm" alignItems="center">
-            <Text dimColor>{i + 1}.</Text>
+            <Text color={TONE.next} bold>{i + 1}.</Text>
             <Text wrap="end" maxLines={2}>{t.text}</Text>
             <Button key={`rm-${t.id}`} plain dimColor label="remove" onPress={() => removeTask($, p.sessionId, t.id).then(() => tick($))} />
           </Box>
@@ -349,7 +414,7 @@ function detail($: Engine, ui: Ui, p: Project) {
             await tick($)
           }}
         />,
-      ])}
+      ], TONE.next)}
       <Input
         key={`reply-${p.sessionId}`}
         label="Message this session"
@@ -414,42 +479,146 @@ function decideView($: Engine, ui: Ui) {
   )
 }
 
+// ---------------------------------------------------------------------------
+// The projects board: what needs looking at first, calm about the rest
+// ---------------------------------------------------------------------------
+
+// What a session is running and spending, on one line; empty when it runs
+// nothing extra and has spent nothing yet. The cost is the client's estimate.
+function activityLine(b: Board, p: Project): string {
+  const a = b.activity[p.sessionId]
+  if (!a) return ''
+  const parts = [
+    a.agents ? `${a.agents} agent${a.agents === 1 ? '' : 's'}` : '',
+    a.worktrees ? `${a.worktrees} worktree${a.worktrees === 1 ? '' : 's'}` : '',
+    a.costUsd >= 0.01 ? `~$${a.costUsd.toFixed(2)} so far` : '',
+  ].filter(Boolean)
+  return parts.join(' · ')
+}
+
+async function goTo($: Engine, p: Project): Promise<void> {
+  const ok = await jumpTo($, p.sessionId)
+  if (!ok) $.ui.toast(`Couldn't find ${p.project}'s terminal. Jumping works for sessions running in Ghostty.`)
+}
+
+// One session's card: its color (red while it looks stuck), the ring, where
+// it stands, what it runs, and the one line that matters most.
+function card($: Engine, ui: Ui, p: Project, width: string) {
+  const { Box, Text, Button } = ui.el
+  const { b } = ui
+  const conflict = conflictsFor(b, p.sessionId)[0]
+  const stuck = stuckReason(p, b.activity[p.sessionId], ui.now)
+  const activity = activityLine(b, p)
+  const pinned = b.pins.includes(p.sessionId)
+  return (
+    <Box key={`t-${p.sessionId}`} width={width} flexDirection="row" gap="sm" alignItems="center" borderStyle={stuck ? 'bold' : 'round'} borderColor={stuck ? 'error' : colorOf(p.sessionId)} padding={1}>
+      {ring(ui, p, 64)}
+      <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+        <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
+        <Text size="caption">
+          <Text color={colorOf(p.sessionId)} bold>■</Text>
+          <Text dimColor> {repoOf(p.cwd) || 'home folder'}{p.sessionId === rt.me ? ' · this session' : ''}</Text>
+        </Text>
+        <Text size="footnote" color={STATE_THEME[p.state]} weight="medium">
+          ● {STATE_LABEL[p.state]}
+          {b.idleSince[p.sessionId] !== undefined && p.state !== 'working' && <Text dimColor> · idle {minutes(ui.now - b.idleSince[p.sessionId]!)}</Text>}
+          {conflict && <Text color="error">  ⚠ Conflict</Text>}
+        </Text>
+        {stuck && <Text color="error" size="footnote" weight="semibold" wrap="end" maxLines={1}>⚠ Looks stuck: {stuck}</Text>}
+        {activity && <Text color="claude" size="caption">⑂ {activity}</Text>}
+        {(b.queues[p.sessionId]?.length ?? 0) > 0 && <Text dimColor size="caption">Up next: {b.queues[p.sessionId]!.length}</Text>}
+        <Text dimColor size="footnote" wrap="end" maxLines={1}>{conflict ? conflict.q : p.ask ? p.ask.q : p.next}</Text>
+        <Box flexDirection="row" gap="sm">
+          <Button key={`go-${p.sessionId}`} plain label="Go to" onPress={() => goTo($, p)} />
+          <Button key={`pin-${p.sessionId}`} plain dimColor label={pinned ? 'Unpin' : 'Pin'} onPress={() => togglePin($, p.sessionId).then(() => tick($))} />
+        </Box>
+      </Box>
+    </Box>
+  )
+}
+
+// A quiet session while others are pinned: its color, its name, its state.
+function tile($: Engine, ui: Ui, p: Project) {
+  const { Box, Text, Button } = ui.el
+  return (
+    <Box key={`tile-${p.sessionId}`} flexDirection="row" gap="xs" alignItems="center" borderStyle="round" borderColor={colorOf(p.sessionId)} paddingX={1}>
+      <Text color={STATE_THEME[p.state]}>●</Text>
+      <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
+    </Box>
+  )
+}
+
+// What changed since the person last looked: shown once a while has passed
+// and something did, until "Got it".
+const AWAY_MS = 10 * 60_000
+function awayDigest($: Engine, ui: Ui) {
+  const { Box, Text, Button } = ui.el
+  const seen = rt.seen
+  if (!seen || ui.now - seen.atMs < AWAY_MS) return null
+  const changed = (state: Project['state']) => ui.b.projects.filter(p => p.state === state && seen.states[p.sessionId] !== state)
+  const finished = changed('done')
+  const ready = changed('review')
+  const needs = changed('needs_you')
+  const stuck = ui.b.projects.filter(p => stuckReason(p, ui.b.activity[p.sessionId], ui.now) && !seen.stuck.includes(p.sessionId))
+  if (!finished.length && !ready.length && !needs.length && !stuck.length) return null
+  const names = (ps: Project[]) => ps.map(p => p.project).join(', ')
+  return (
+    <Box key="away" flexDirection="column" gap="xs" borderStyle="round" borderColor="suggestion" paddingX={1}>
+      <Text size="caption" weight="semibold"><Text backgroundColor="suggestion" color="inverseText" bold> WHILE YOU WERE AWAY </Text><Text dimColor>  {minutes(ui.now - seen.atMs)}</Text></Text>
+      {needs.length > 0 && <Text color="warning">● {needs.length} need{needs.length === 1 ? 's' : ''} you: {names(needs)}</Text>}
+      {stuck.length > 0 && <Text color="error">⚠ {stuck.length} look{stuck.length === 1 ? 's' : ''} stuck: {names(stuck)}</Text>}
+      {ready.length > 0 && <Text color="success">◆ {ready.length} ready to check: {names(ready)}</Text>}
+      {finished.length > 0 && <Text color="success">✓ {finished.length} finished: {names(finished)}</Text>}
+      <Button key="away-ok" plain dimColor label="Got it" onPress={() => markSeen($)} />
+    </Box>
+  )
+}
+
 function projectsView($: Engine, ui: Ui, cols: number) {
   const { Box, Text, Button } = ui.el
   const { b } = ui
   const width = cols >= 120 ? '32%' : cols >= 76 ? '48%' : '100%'
-  const hasConflict = (p: Project) => (conflictsFor(b, p.sessionId).length ? 0 : 1)
-  const sorted = [...b.projects].sort((x, y) => hasConflict(x) - hasConflict(y) || ORDER[x.state] - ORDER[y.state] || byWaiting(x, y))
+  const stuckOf = (p: Project) => stuckReason(p, b.activity[p.sessionId], ui.now)
+  const urgent = (p: Project) => conflictsFor(b, p.sessionId).length > 0 || !!stuckOf(p)
+  const sorted = [...b.projects].sort((x, y) => Number(urgent(y)) - Number(urgent(x)) || ORDER[x.state] - ORDER[y.state] || byWaiting(x, y))
+  const live = sorted.filter(p => p.state !== 'done')
+  const done = sorted.filter(p => p.state === 'done')
+  // With pins, the pinned and anything needing attention keep full cards; the rest are tiles.
+  const full = b.pins.length ? live.filter(p => b.pins.includes(p.sessionId) || urgent(p) || p.state === 'needs_you') : live
+  const quiet = b.pins.length ? live.filter(p => !full.includes(p)) : []
   return (
     <Box flexDirection="column" gap="md" padding={1}>
       {header($, ui)}
       {b.error && <Text color="error" size="footnote">Couldn't refresh: {b.error}</Text>}
+      {awayDigest($, ui)}
       {ui.queue.length > 0 && <Button key="go-decide" plain label={`● ${ui.queue.length} waiting on you · open To decide`} onPress={() => setView($, { tab: 'decide' })} />}
       {b.projects.length === 0 && (
         <Text dimColor>{b.syncing ? 'Reading your sessions…' : "No other sessions yet. Start sessions and they'll show up here within a couple of minutes."}</Text>
       )}
       <Box flexDirection="row" flexWrap="wrap" gap="sm">
-        {sorted.map(p => {
-          const conflict = conflictsFor(b, p.sessionId)[0]
-          return (
-            <Box key={`t-${p.sessionId}`} width={width} flexDirection="row" gap="sm" alignItems="center" borderStyle="round" borderDimColor padding={1}>
-              {ring(ui, p, 64)}
-              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-                <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
-                {p.sessionId === rt.me && <Text dimColor size="caption">This session</Text>}
-                <Text size="footnote" color={STATE_THEME[p.state]} weight="medium">
-                  ● {STATE_LABEL[p.state]}
-                  {b.idleSince[p.sessionId] !== undefined && p.state !== 'working' && <Text dimColor> · idle {minutes(ui.now - b.idleSince[p.sessionId]!)}</Text>}
-                  {conflict && <Text color="error">  ⚠ Conflict</Text>}
-                </Text>
-                {(b.queues[p.sessionId]?.length ?? 0) > 0 && <Text dimColor size="caption">Up next: {b.queues[p.sessionId]!.length}</Text>}
-                <Text dimColor size="footnote" wrap="end" maxLines={1}>{conflict ? conflict.q : p.ask ? p.ask.q : p.next}</Text>
-              </Box>
-            </Box>
-          )
-        })}
+        {full.map(p => card($, ui, p, width))}
       </Box>
-      {b.projects.length > 0 && <Text dimColor size="caption">Ring: Plan › Build › Test › Review › Ship. Click a project name for details.</Text>}
+      {quiet.length > 0 && (
+        <Box flexDirection="column" gap="xs">
+          <Text dimColor size="caption" weight="semibold">QUIET · {quiet.length}</Text>
+          <Box flexDirection="row" flexWrap="wrap" gap="xs">{quiet.map(p => tile($, ui, p))}</Box>
+        </Box>
+      )}
+      {done.length > 0 && (
+        <Box key="done-tray" flexDirection="column" gap="xs" borderStyle="round" borderColor="success" paddingX={1}>
+          <Text size="caption" weight="semibold"><Text backgroundColor="success" color="inverseText" bold> DONE · CLOSE THESE </Text><Text dimColor>  {done.length} finished</Text></Text>
+          <Box flexDirection="row" flexWrap="wrap" gap="sm">
+            {done.map(p => (
+              <Box key={`done-${p.sessionId}`} flexDirection="row" gap="xs" alignItems="center">
+                <Text color={colorOf(p.sessionId)} bold>■</Text>
+                <Button key={`open-${p.sessionId}`} plain label={p.project} onPress={() => setView($, { open: p.sessionId })} />
+                <Button key={`go-${p.sessionId}`} plain dimColor label="Go to" onPress={() => goTo($, p)} />
+              </Box>
+            ))}
+          </Box>
+        </Box>
+      )}
+      {b.projects.length > 0 && <Text dimColor size="caption">Ring: Plan › Build › Test › Review › Ship. Click a project name for details, Go to for its terminal, Pin to keep it in view.</Text>}
     </Box>
   )
 }

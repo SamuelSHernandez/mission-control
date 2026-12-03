@@ -1,11 +1,12 @@
 import type { EngineInterface as Engine } from 'claude-code'
 import type { Ask, Conflict, Decision, Project } from '../types'
 import { listSessions } from './sessions'
-import { ANSWERED_KEY, APP_SESSIONS, BOARD_KEY, DECISIONS_KEY, PANE, RESOLVED_KEY, TITLE, readBoard, rt, updateView } from './state'
+import { PINS_KEY, TOWERS_KEY, ANSWERED_KEY, APP_SESSIONS, BOARD_KEY, DECISIONS_KEY, PANE, RESOLVED_KEY, TITLE, readBoard, rt, updateView } from './state'
 import type { Answered, Resolved, StoredBoard } from './state'
 import { getBoard, loadFromStore, tick } from './sync'
 import { answerMessage, conflictMessage } from './messages'
 import { dedupeDecisions, hash, toDecisions, wasAnswered } from './util'
+import { stuckReason } from './health'
 
 // Delivers to any local session over the peer channel; a desktop-app session
 // that refuses peers is tried once more through the app's own tools.
@@ -110,11 +111,43 @@ export async function answerConflict($: Engine, c: Conflict, index: number, proj
 
 // ---------------------------------------------------------------------------
 
+/** Makes this session the watch tower: the board stays its whole window, and the session itself is left off it. */
+export async function becomeTower($: Engine): Promise<void> {
+  const towers = ((await $.store.get(TOWERS_KEY)) ?? []) as string[]
+  if (!towers.includes(rt.me)) await $.store.set(TOWERS_KEY, [...towers, rt.me].slice(-20))
+  rt.isTower = true
+}
+export async function forgetTower($: Engine, id: string): Promise<void> {
+  const towers = ((await $.store.get(TOWERS_KEY)) ?? []) as string[]
+  if (towers.includes(id)) await $.store.set(TOWERS_KEY, towers.filter(t => t !== id))
+}
+
+/** Pins a session to keep its full card while the rest go quiet, or unpins it. */
+export async function togglePin($: Engine, sessionId: string): Promise<void> {
+  const pins = ((await $.store.get(PINS_KEY)) ?? []) as string[]
+  await $.store.set(PINS_KEY, pins.includes(sessionId) ? pins.filter(p => p !== sessionId) : [...pins, sessionId].slice(-12))
+}
+
+/** Remembers the board as the person sees it now, for "while you were away". */
+export async function markSeen($: Engine): Promise<void> {
+  const b = await readBoard($)
+  const now = await $.clock.now()
+  rt.seen = {
+    atMs: now,
+    states: Object.fromEntries(b.projects.map(p => [p.sessionId, p.state])),
+    stuck: b.projects.filter(p => stuckReason(p, b.activity[p.sessionId], now)).map(p => p.sessionId),
+  }
+  await updateView($, v => ({ ...v })) // redraws without the summary
+}
+
 export async function openBoard($: Engine): Promise<void> {
   // Open where the work is: what's waiting, if anything is.
   const b = await readBoard($)
   const waiting = b.conflicts.length + b.projects.filter(p => p.ask && p.sessionId !== rt.me).length
   await updateView($, v => ({ ...v, open: null, tab: waiting ? 'decide' : v.tab === 'decide' ? 'projects' : v.tab }))
-  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true })
+  if (!rt.seen) await markSeen($)
+  // The board takes the whole window while the person is on it. Escape,
+  // a dialog or a question for them returns it to its ordinary seat.
+  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true, placement: 'full' })
   void tick($, true)
 }

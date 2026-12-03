@@ -1,16 +1,19 @@
 import type { Register } from 'claude-code'
-import { openBoard } from './actions'
+import { becomeTower, forgetTower, openBoard } from './actions'
 import { DECISION_FORMAT, contextBlock } from './context'
-import { PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
-import { askFromQuestionTool, forgetSelf, readSelf, report, selfCheck, summarizeSelf } from './live'
+import { TOWERS_KEY, PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
+import { askFromQuestionTool, forgetSelf, measureSelf, readSelf, report, selfCheck, summarizeSelf } from './live'
 import { forgetQueue } from './queue'
 import { loadFromStore, tick } from './sync'
-import { renderBand, renderPane } from './ui'
+import { renderBand, renderPane, renderStatusLine } from './ui'
+import { assignColors } from './identity'
+import { nameMyTab } from './jump'
 import { hash } from './util'
 
 const COMMANDS = ['mc', 'mission-control'] as const
 // Background work may fail (the session closing, the store busy); the next tick retries.
 const ignore = () => undefined
+
 
 export const register: Register = (on, options) => {
   rt.settings = readSettings(options)
@@ -18,12 +21,15 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     rt.me = await $.session.id()
     rt.myCwd = await $.session.cwd()
+    rt.isTower = (((await $.store.get(TOWERS_KEY)) ?? []) as string[]).includes(rt.me)
     $.ui.status(undefined) // the band above the prompt says it; clears what an older version set
+    await assignColors($, [rt.me]).catch(ignore) // this session's color, from its first drawing
     for (const name of COMMANDS) await $.command.register({ name, description: 'Mission Control: every session at a glance' })
     // The desktop app docks the pane beside the chat, so open it there unasked.
     // In a terminal or the VS Code panel it opens with /mc.
     if ((await $.session.surfaces()).includes('desktop')) void $.ui.open({ id: PANE, title: TITLE }).catch(ignore)
     await report($, { state: 'idle' }) // on the board from the first second
+    void nameMyTab($).catch(ignore)
     void tick($)
     // session.start runs again after /clear; keep one of each timer
     for (const t of rt.timers) t.cancel()
@@ -35,14 +41,20 @@ export const register: Register = (on, options) => {
   // Subagents' turns and tools are the session's own work, not a change of state.
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) await report($, { state: 'working', asking: null, permission: '' })
+    else if (!rt.agents.has(e.agentId)) {
+      rt.agents.add(e.agentId)
+      await report($, { agents: rt.agents.size })
+    }
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (!e.agentId) {
-      await report($, { state: 'idle', asking: null, permission: '' })
+      rt.agents.clear() // a main turn's end leaves no subagent of it running
+      await report($, { state: 'idle', asking: null, permission: '', agents: 0 })
+      if (!rt.isTower) void measureSelf($).catch(ignore)
       void summarizeSelf($).then(() => loadFromStore($, true)).then(() => selfCheck($)).catch(ignore)
-    }
+    } else if (rt.agents.delete(e.agentId)) await report($, { agents: rt.agents.size })
     return r
   })
   on('tool.call', async ($, e, next) => {
@@ -60,13 +72,20 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     await forgetSelf($, rt.me)
     await forgetQueue($, rt.me)
+    await forgetTower($, rt.me)
     return next(e)
   })
 
   for (const command of COMMANDS) {
-    on('command.run', { command }, async $ => {
+    on('command.run', { command }, async ($, e) => {
+      if (/^\s*watch\s*$/i.test(e.args ?? '')) {
+        await becomeTower($)
+        await openBoard($)
+        void nameMyTab($).catch(ignore)
+        return { text: 'This terminal is now the watch tower: the board fills it, and this session stays off the board. Esc lets you type; click the board to go back.' }
+      }
       await openBoard($)
-      return { text: 'Mission Control opened. Esc closes it.' }
+      return { text: rt.isTower ? 'Mission Control opened.' : 'Mission Control opened. Esc closes it. Run /mc watch to make this terminal the watch tower.' }
     })
   }
 
@@ -95,4 +114,5 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => renderBand($, e, next))
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => renderPane($, e))
+  on('ui.render', { component: 'StatusLine' }, ($, e, next) => renderStatusLine($, e, next))
 }

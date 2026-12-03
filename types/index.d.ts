@@ -32,6 +32,20 @@ export type Project = {
   /** Where its transcript is, and its size and time when last read. */
   transcript: string
   readFp: string
+  /** Why the summary thinks the session is stuck (looping on one error, no progress); absent when it isn't. */
+  stuck?: string
+}
+
+/** What a session is running and spending, as it reports itself. */
+export type Activity = {
+  /** Subagents running now. */
+  agents: number
+  /** Git worktrees of its repository, the main checkout left out. */
+  worktrees: number
+  /** What the session has cost so far, a client-side estimate in US dollars. */
+  costUsd: number
+  /** When it started working without a break, or null while it isn't working. */
+  workingSinceMs: number | null
 }
 
 export type Conflict = Ask & { id: string; sessionIds: string[]; kind: 'sessions' | 'decision' }
@@ -69,6 +83,10 @@ export type Board = {
   idleSince: Record<string, number>
   /** Time sessions spent waiting on the person today, finished waits only. */
   waitedTodayMs: number
+  /** Each session's own report of what it runs and spends, by session id. */
+  activity: Record<string, Activity>
+  /** Sessions the person pinned to keep their full cards. */
+  pins: string[]
 }
 
 export type View = { tab: 'decide' | 'projects' | 'decided'; open: string | null; query: string; expanded: string | null }

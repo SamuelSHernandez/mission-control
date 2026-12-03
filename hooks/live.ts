@@ -11,6 +11,7 @@ import { takeNext } from './queue'
 import { autoProceedMessage } from './messages'
 import { extract } from './summarize'
 import { notify } from './notify'
+import type { AlertKind } from './notify'
 import { cut, dayKey, dedupeDecisions, hash, oneLine, overlap, str, toDecisions, wasAnswered, words } from './util'
 import type { Answered } from './state'
 
@@ -25,6 +26,9 @@ export type SelfReport = {
   since: number // when the current state began
   reminded: boolean // a reminder for this wait went out
   autoProceeded: string // the question already answered by its default, so it happens once
+  agents?: number // subagents running now
+  worktrees?: number // git worktrees of its repository, the main checkout left out
+  costUsd?: number // what the session has cost so far, a client-side estimate
 }
 
 const isWaiting = (r: SelfReport) => r.state === 'asking' || r.state === 'permission' || (r.state === 'idle' && !!r.project?.ask)
@@ -137,6 +141,7 @@ let lastSummaryMs = 0
 export async function summarizeSelf($: Engine): Promise<void> {
   const now = await $.clock.now()
   if (summarizing || now - lastSummaryMs < SELF_SUMMARY_MIN_MS) return
+  if (rt.isTower) return // the tower watches; there is nothing of its own to summarize
   summarizing = true
   lastSummaryMs = now
   try {
@@ -150,6 +155,7 @@ export async function summarizeSelf($: Engine): Promise<void> {
       transcript: info.transcriptPath,
       meta: {},
       lastActiveMs: now,
+      pid: null,
     }
     row.status = 'idle'
     const t = await readTranscript($, row.transcript ?? info.transcriptPath)
@@ -166,13 +172,42 @@ export async function summarizeSelf($: Engine): Promise<void> {
     const current = await readSelf($, rt.me)
     const state: SelfState = current?.state === 'working' ? 'working' : 'idle'
     const wasAsking = current?.project?.ask?.q
+    const wasState = current?.project?.state
     await report($, { project, state, asking: current?.state === 'asking' ? current.asking : null })
     if (state === 'idle' && project.ask && project.ask.q !== wasAsking) await notify($, `${project.project} needs you`, project.ask.q)
+    else if (state === 'idle' && project.state !== wasState) {
+      const alert = finishAlert(project)
+      if (alert) await notify($, alert.title, alert.body, alert.kind)
+    }
+    if (project.stuck && project.stuck !== current?.project?.stuck) await notify($, `${project.project} looks stuck`, project.stuck, 'stuck')
   } catch {
     /* the next turn tries again */
   } finally {
     summarizing = false
   }
+}
+
+// What the person hears when a session's work changes hands back to them:
+// ready to check, finished (its terminal can close), or stopped short.
+export function finishAlert(p: Project): { title: string; body: string; kind: AlertKind } | null {
+  if (p.state === 'review') return { title: `${p.project} is ready to check`, body: p.since[0] ?? p.next, kind: 'ready' }
+  if (p.state === 'done') return { title: `${p.project} is done`, body: 'Nothing left to do. You can close its terminal.', kind: 'done' }
+  if (p.state === 'stalled') return { title: `${p.project} stopped`, body: p.next || 'It stopped before finishing.', kind: 'stuck' }
+  return null
+}
+
+// What the session runs and spends, measured when a turn ends: its
+// repository's worktrees (local git, no network) and its cost so far.
+export async function measureSelf($: Engine): Promise<void> {
+  let worktrees = 0
+  try {
+    const r = await $.process.run(['git', '-C', rt.myCwd, 'worktree', 'list', '--porcelain'])
+    if (r.exitCode === 0) worktrees = Math.max(0, r.stdout.split('\n').filter(l => l.startsWith('worktree ')).length - 1)
+  } catch {
+    /* not a repository, or no git */
+  }
+  const costUsd = (await $.session.usage().catch(() => null))?.cost?.usd ?? 0
+  await report($, { worktrees, costUsd: Math.round(costUsd * 100) / 100 })
 }
 
 // The board's view of a session that reports on itself.

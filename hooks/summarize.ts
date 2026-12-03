@@ -30,6 +30,7 @@ Return this JSON object:
   "next": "max 8 words: what happens next, or what Claude is doing now",
   "since": ["up to 3 short facts about recent progress, newest first"],
   "touches": ["components, files, APIs, data or systems this session is changing"],
+  "stuck": null, or max 12 words saying why the session looks stuck: retrying the same failing step, hitting the same error again and again, or going in circles without progress. null when it is making progress or simply waiting on the user,
   "ask": null, or when state is "needs_you" the decision the user must make, rewritten so it stands alone. Take it ONLY from Claude's last reply (after the "last reply starts here" line); a question earlier in the transcript was already answered and must never be returned:
     {
       "ctx": "1-2 sentences: the situation, so someone who forgot everything understands what is being decided and why it matters",
@@ -86,6 +87,7 @@ export async function extract($: Engine, s: SessionRow, events: string, now: num
     cwd: s.cwd,
     transcript: s.transcript ?? '',
     readFp: '',
+    ...(str(j.stuck).trim() && state !== 'done' ? { stuck: cut(str(j.stuck), 100) } : {}),
   }
   const decisions = toDecisions(
     (Array.isArray(j.decisions) ? j.decisions : []).map(d => {

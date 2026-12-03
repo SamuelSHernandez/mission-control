@@ -69,6 +69,18 @@
       "title": "Answer with number keys",
       "description": "Show the top question's options above your prompt in every session, answerable with 1-4 when the session you're in isn't waiting on you itself.",
       "default": true
+    },
+    "sessionLabel": {
+      "type": "boolean",
+      "title": "Name and color each session",
+      "description": "Show the session's repository in its own color, and what it is working on, on the line under the prompt. The board uses the same colors.",
+      "default": true
+    },
+    "sounds": {
+      "type": "boolean",
+      "title": "Play a sound with each alert",
+      "description": "A different sound for a session that needs you, is ready to check, is done, or looks stuck, so you can tell them apart without looking.",
+      "default": true
     }
   },
   "homepage": "https://github.com/SamuelSHernandez/mission-control",

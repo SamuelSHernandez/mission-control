@@ -4,6 +4,8 @@ import type { Board, Conflict, Decision, Project, View } from '../types'
 
 // Settings, shared state and the keys of what sessions share in $.store.
 export const PANE = 'mission-control'
+export const PINS_KEY = 'pins:v1' // sessions the person pinned on the board
+export const TOWERS_KEY = 'towers:v1' // sessions run as the watch tower, kept off the board
 export const TITLE = 'Mission Control'
 export const APP_SESSIONS = 'ccd_session_mgmt' // the desktop app's session tools; absent elsewhere
 export const SYNC_EVERY_MS = 90_000
@@ -24,6 +26,8 @@ export type Settings = {
   autoProceedMinutes: number
   remindAfterMinutes: number
   bandHotkeys: boolean
+  sessionLabel: boolean
+  sounds: boolean
 }
 export const readSettings = (o: PluginOptions): Settings => ({
   notifications: o.notifications !== false,
@@ -35,11 +39,13 @@ export const readSettings = (o: PluginOptions): Settings => ({
   autoProceedMinutes: minutes(o.autoProceedMinutes, 0),
   remindAfterMinutes: minutes(o.remindAfterMinutes, 15),
   bandHotkeys: o.bandHotkeys !== false,
+  sessionLabel: o.sessionLabel !== false,
+  sounds: o.sounds !== false,
 })
 const minutes = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 24 * 60) : fallback)
 
-export const EMPTY_BOARD: Board = { projects: [], conflicts: [], decisions: [], syncedMs: null, syncing: false, error: null, queues: {}, idleSince: {}, waitedTodayMs: 0 }
-const board = atom({ plugin: 'mission-control', key: 'board' } as const, EMPTY_BOARD, { shape: 'board-3' })
+export const EMPTY_BOARD: Board = { projects: [], conflicts: [], decisions: [], syncedMs: null, syncing: false, error: null, queues: {}, idleSince: {}, waitedTodayMs: 0, activity: {}, pins: [] }
+const board = atom({ plugin: 'mission-control', key: 'board' } as const, EMPTY_BOARD, { shape: 'board-4' })
 const view = atom({ plugin: 'mission-control', key: 'view' } as const, { tab: 'decide', open: null, query: '', expanded: null } as View, {
   shape: 'view-3',
 })
@@ -85,6 +91,11 @@ export const rt = {
   loadedFp: '', // what loadFromStore last copied into the view
   lastContextFp: '', // what the context note last told this session
   timers: [] as { cancel: () => void }[],
+  colors: {} as Record<string, number>, // each repository's color (identity.ts)
+  isTower: false, // this session runs as the watch tower (`/mc watch`)
+  agents: new Set<string>(), // subagents running in this session now
+  tabName: '', // what this session last named its terminal tab
+  seen: null as { atMs: number; states: Record<string, string>; stuck: string[] } | null, // the board as the person last saw it
 }
 
 // The engine only follows a state value back to its atom inside this file, so
