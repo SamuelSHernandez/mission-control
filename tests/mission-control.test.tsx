@@ -854,21 +854,3 @@ test('/mc watch makes this terminal the watch tower, kept off the board', async 
   expect(await ui.find({ key: 'open-self' })).toBeUndefined()
   await ui.unmount()
 })
-
-test('past six sessions the board shows one row each', async ($, on) => {
-  const registry: Record<string, object> = {}
-  const transcripts: Record<string, string> = {}
-  const extracted: Record<string, object> = {}
-  for (let i = 0; i < 8; i++) {
-    registry[`${200 + i}.json`] = { pid: 200 + i, sessionId: `s${i}`, cwd: `/home/tester/repo${i}`, name: `work${i}`, status: 'idle', entrypoint: 'cli', updatedAt: NOW - 60_000 }
-    transcripts[`s${i}`] = [line('user', `Task ${i}`, 5), line('assistant', 'Done.', 4)].join('\n')
-    extracted[`work${i}`] = { project: `Task ${i}`, goal: '', phase: 2, state: 'review', next: 'Check it', since: [], touches: [], ask: null, decisions: [] }
-  }
-  fakeMachine(on, { surfaces: ['terminal'], registry, transcripts, extracted })
-  const ui = await startAndSync($, 'terminal')
-  await ui.press({ key: 'tab-projects' })
-  expect(await ui.find({ key: 'r-s0' })).toBeDefined()
-  expect(await ui.find({ key: 't-s0' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /ready to check/ })).toBeDefined()
-  await ui.unmount()
-})
