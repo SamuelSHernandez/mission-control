@@ -1,5 +1,5 @@
 // The two drawings: the line above the prompt, and the board pane.
-import type { EngineInterface as Engine, RenderElement, RenderInput } from 'claude-code'
+import type { EngineInterface as Engine, RenderElement, RenderInput, ThemeKey } from 'claude-code'
 import type { Ask, Board, Conflict, Decision, Project, View } from '../types'
 import { answerConflict, answerProject, openBoard, send } from './actions'
 import { ORDER, STATE_LABEL, STATE_THEME, decisionsChartSvg, ringSvg } from './look'
@@ -321,11 +321,21 @@ function decisionsChart(ui: Ui, ds: Decision[]) {
   )
 }
 
-function section(ui: Ui, label: string, children: RenderElement | RenderElement[]) {
+// Each kind of section keeps one color wherever it shows, so the eye finds
+// it before reading: what's happening now in the session's state color, the
+// goal blue, decisions purple, progress green, what's queued orange.
+type Tone = ThemeKey
+const TONE = { goal: 'suggestion', decided: 'permission', progress: 'success', next: 'claude' } as const satisfies Record<string, Tone>
+
+function section(ui: Ui, label: string, children: RenderElement | RenderElement[], tone?: Tone) {
   const { Box, Text } = ui.el
   return (
     <Box flexDirection="column" gap="xs">
-      <Text dimColor size="caption" weight="semibold">{label}</Text>
+      {tone ? (
+        <Text size="caption" weight="semibold"><Text backgroundColor={tone} color="inverseText" bold> {label} </Text></Text>
+      ) : (
+        <Text dimColor size="caption" weight="semibold">{label}</Text>
+      )}
       {children}
     </Box>
   )
@@ -354,31 +364,36 @@ function detail($: Engine, ui: Ui, p: Project) {
       <Box flexDirection="row" gap="md" alignItems="center">
         {ring(ui, p, 72)}
         <Box flexDirection="column" flexShrink={1}>
-          <Text size="title" weight="semibold">{p.project}</Text>
+          <Text size="title" weight="semibold"><Text backgroundColor={colorOf(p.sessionId)} color="#111111" bold> {p.project} </Text></Text>
           <Text color={STATE_THEME[p.state]} weight="medium">● {STATE_LABEL[p.state]}</Text>
-          <Text dimColor size="caption">Session: {p.title}</Text>
+          <Text dimColor size="caption">{repoOf(p.cwd) || 'home folder'} · {p.title}</Text>
         </Box>
       </Box>
       <Text size="footnote">
         {PHASES.map((s, i) => (
-          <Text weight={i === p.phase ? 'bold' : 'regular'} dimColor={i !== p.phase}>{s}{i < PHASES.length - 1 ? '  ›  ' : ''}</Text>
+          <Text color={i < p.phase ? 'success' : i === p.phase ? STATE_THEME[p.state] : undefined} weight={i === p.phase ? 'bold' : 'regular'} dimColor={i > p.phase}>
+            {i < p.phase ? '✓ ' : i === p.phase ? '● ' : ''}{s}{i < PHASES.length - 1 ? '  ›  ' : ''}
+          </Text>
         ))}
       </Text>
-      {items.length ? items.map(it => askCard($, ui, it, false)) : <Text>{p.next}</Text>}
-      {p.goal && section(ui, 'GOAL', <Text>{p.goal}</Text>)}
+      {items.length ? items.map(it => askCard($, ui, it, false)) : section(ui, 'NOW', <Text color={STATE_THEME[p.state]}>{p.next}</Text>, STATE_THEME[p.state])}
+      {p.goal && section(ui, 'GOAL', <Text>{p.goal}</Text>, TONE.goal)}
       {decided.length > 0 &&
         section(ui, 'DECIDED', decided.map(d => (
           <Box key={`dd-${d.id}`} flexDirection="column">
             <Text dimColor size="footnote">{d.q}</Text>
-            <Text weight="medium">→ {d.choice}{d.reversible ? '' : '  (one-way)'}</Text>
+            <Text weight="semibold">
+              <Text color={TONE.decided}>→ </Text>{d.choice}
+              {d.reversible ? <Text color="success" size="footnote">  ↺ reversible</Text> : <Text color="error" size="footnote">  →| one-way</Text>}
+            </Text>
             {d.why && <Text dimColor size="footnote">Because: {d.why}</Text>}
           </Box>
-        )))}
-      {p.since.length > 0 && section(ui, 'RECENT PROGRESS', p.since.map(s => <Text>· {s}</Text>))}
+        )), TONE.decided)}
+      {p.since.length > 0 && section(ui, 'RECENT PROGRESS', p.since.map(s => <Text><Text color={TONE.progress}>✓ </Text>{s}</Text>), TONE.progress)}
       {section(ui, 'UP NEXT', [
         ...(ui.b.queues[p.sessionId] ?? []).map((t, i) => (
           <Box key={`q-${t.id}`} flexDirection="row" gap="sm" alignItems="center">
-            <Text dimColor>{i + 1}.</Text>
+            <Text color={TONE.next} bold>{i + 1}.</Text>
             <Text wrap="end" maxLines={2}>{t.text}</Text>
             <Button key={`rm-${t.id}`} plain dimColor label="remove" onPress={() => removeTask($, p.sessionId, t.id).then(() => tick($))} />
           </Box>
@@ -392,7 +407,7 @@ function detail($: Engine, ui: Ui, p: Project) {
             await tick($)
           }}
         />,
-      ])}
+      ], TONE.next)}
       <Input
         key={`reply-${p.sessionId}`}
         label="Message this session"
