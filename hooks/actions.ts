@@ -115,6 +115,8 @@ export async function openBoard($: Engine): Promise<void> {
   const b = await readBoard($)
   const waiting = b.conflicts.length + b.projects.filter(p => p.ask && p.sessionId !== rt.me).length
   await updateView($, v => ({ ...v, open: null, tab: waiting ? 'decide' : v.tab === 'decide' ? 'projects' : v.tab }))
-  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true })
+  // The board takes the whole window while the person is on it. Escape,
+  // a dialog or a question for them returns it to its ordinary seat.
+  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true, placement: 'full' })
   void tick($, true)
 }

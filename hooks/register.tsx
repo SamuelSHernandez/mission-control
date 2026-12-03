@@ -5,7 +5,8 @@ import { PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './st
 import { askFromQuestionTool, forgetSelf, readSelf, report, selfCheck, summarizeSelf } from './live'
 import { forgetQueue } from './queue'
 import { loadFromStore, tick } from './sync'
-import { renderBand, renderPane } from './ui'
+import { renderBand, renderPane, renderStatusLine } from './ui'
+import { assignColors } from './identity'
 import { hash } from './util'
 
 const COMMANDS = ['mc', 'mission-control'] as const
@@ -19,6 +20,7 @@ export const register: Register = (on, options) => {
     rt.me = await $.session.id()
     rt.myCwd = await $.session.cwd()
     $.ui.status(undefined) // the band above the prompt says it; clears what an older version set
+    await assignColors($, [rt.myCwd]).catch(ignore) // this session's color, from its first drawing
     for (const name of COMMANDS) await $.command.register({ name, description: 'Mission Control: every session at a glance' })
     // The desktop app docks the pane beside the chat, so open it there unasked.
     // In a terminal or the VS Code panel it opens with /mc.
@@ -95,4 +97,5 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => renderBand($, e, next))
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => renderPane($, e))
+  on('ui.render', { component: 'StatusLine' }, ($, e, next) => renderStatusLine($, e, next))
 }

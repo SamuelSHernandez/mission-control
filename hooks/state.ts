@@ -24,6 +24,7 @@ export type Settings = {
   autoProceedMinutes: number
   remindAfterMinutes: number
   bandHotkeys: boolean
+  sessionLabel: boolean
 }
 export const readSettings = (o: PluginOptions): Settings => ({
   notifications: o.notifications !== false,
@@ -35,6 +36,7 @@ export const readSettings = (o: PluginOptions): Settings => ({
   autoProceedMinutes: minutes(o.autoProceedMinutes, 0),
   remindAfterMinutes: minutes(o.remindAfterMinutes, 15),
   bandHotkeys: o.bandHotkeys !== false,
+  sessionLabel: o.sessionLabel !== false,
 })
 const minutes = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 24 * 60) : fallback)
 
@@ -85,6 +87,7 @@ export const rt = {
   loadedFp: '', // what loadFromStore last copied into the view
   lastContextFp: '', // what the context note last told this session
   timers: [] as { cancel: () => void }[],
+  colors: {} as Record<string, number>, // each repository's color (identity.ts)
 }
 
 // The engine only follows a state value back to its atom inside this file, so

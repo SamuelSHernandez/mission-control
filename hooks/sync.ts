@@ -8,6 +8,7 @@ import type { SelfReport } from './live'
 import { notify } from './notify'
 import { readAllQueues } from './queue'
 import { detectConflicts, extract } from './summarize'
+import { assignColors } from './identity'
 import { dayKey, dedupeDecisions, hash, overlap, toDecisions, wasAnswered, words } from './util'
 
 export async function getBoard($: Engine): Promise<StoredBoard> {
@@ -187,9 +188,12 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
   const fp = `${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${waitedTodayMs}`
   if (!always && fp === rt.loadedFp) return
   rt.loadedFp = fp
+  const projects = compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now)
+  // Colors first, so the redraw the board's update brings already has them.
+  await assignColors($, [rt.myCwd, ...projects.map(p => p.cwd)])
   await updateBoard($, b => ({
     ...b,
-    projects: compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now),
+    projects,
     conflicts: Array.isArray(stored.conflicts) ? stored.conflicts : [],
     decisions: dedupeDecisions(decisions),
     syncedMs: stored.syncedMs ?? null,

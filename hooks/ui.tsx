@@ -7,6 +7,7 @@ import { PHASES, readBoard, readView, rt, updateView } from './state'
 import { addTask, removeTask } from './queue'
 import { tick } from './sync'
 import { byWaiting, dayLabel, timeLabel } from './util'
+import { colorOf, labelOf, repoOf } from './identity'
 
 // Something waiting on the person: a conflict, or one session's question.
 type Item = { kind: 'conflict'; c: Conflict; waitMs: null } | { kind: 'ask'; p: Project; waitMs: number | null }
@@ -53,7 +54,15 @@ export async function renderBand($: Engine, e: RenderInput<'AbovePrompt'>, next:
       {top ? (
         <Text wrap="truncate-end">
           <Text color={b.conflicts.length ? 'error' : 'warning'} bold>● {n} need{n === 1 ? 's' : ''} you</Text>
-          <Text dimColor> · {top.kind === 'conflict' ? `⚠ ${top.c.q}` : `${top.p.project}: ${askOf(top).q}`}</Text>
+          {top.kind === 'conflict' ? (
+            <Text dimColor> · ⚠ {top.c.q}</Text>
+          ) : (
+            <Text>
+              <Text dimColor> · </Text>
+              <Text color={colorOf(repoOf(top.p.cwd))} bold>{top.p.project}</Text>
+              <Text dimColor>: {askOf(top).q}</Text>
+            </Text>
+          )}
         </Text>
       ) : (
         <Text dimColor wrap="truncate-end">✓ Nothing needs you · {others.length} other session{others.length === 1 ? '' : 's'}, {working} working</Text>
@@ -67,6 +76,33 @@ export async function renderBand($: Engine, e: RenderInput<'AbovePrompt'>, next:
         ))}
       </Box>
     )}
+    </Box>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The status line: which work this window is
+// ---------------------------------------------------------------------------
+
+// The session's repository on its color, then what it is doing, so windows
+// side by side tell apart at a glance. A statusLine command of the person's
+// own, and what other mods draw here, keep their rows under this one.
+export async function renderStatusLine($: Engine, e: RenderInput<'StatusLine'>, next: (e: RenderInput<'StatusLine'>) => Promise<RenderElement>) {
+  if (!rt.settings.sessionLabel) return next(e)
+  const b = await readBoard($)
+  const { repo, task } = labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd)
+  if (!repo) return next(e)
+  const { Box, Text } = $.ui.resolve(e)
+  const line = (
+    <Text wrap="truncate-end">
+      <Text backgroundColor={colorOf(repo)} color="#111111" bold> {repo} </Text>
+      {task && <Text color={colorOf(repo)} bold> {task}</Text>}
+    </Text>
+  )
+  return (
+    <Box flexDirection="column">
+      {line}
+      {await next(e)}
     </Box>
   )
 }
@@ -174,7 +210,7 @@ function askCard($: Engine, ui: Ui, item: Item, showMeta: boolean, hotkeys = fal
     <Box flexDirection="column" gap="sm" borderStyle="round" borderColor={isConflict ? 'error' : 'warning'} padding={1}>
       <Box flexDirection="row" gap="md" flexWrap="wrap">
         <Text color={isConflict ? 'error' : 'warning'} weight="semibold" size="caption">{isConflict ? '⚠ CONFLICT' : '● NEXT DECISION'}</Text>
-        <Text weight="semibold" size="caption">{who}</Text>
+        <Text weight="semibold" size="caption" color={item.kind === 'ask' ? colorOf(repoOf(item.p.cwd)) : undefined}>{who}</Text>
         {showMeta && (
           <Text dimColor size="caption">
             {item.waitMs !== null ? `waiting ${minutes(ui.now - item.waitMs)}` : ''}
@@ -432,11 +468,14 @@ function projectsView($: Engine, ui: Ui, cols: number) {
         {sorted.map(p => {
           const conflict = conflictsFor(b, p.sessionId)[0]
           return (
-            <Box key={`t-${p.sessionId}`} width={width} flexDirection="row" gap="sm" alignItems="center" borderStyle="round" borderDimColor padding={1}>
+            <Box key={`t-${p.sessionId}`} width={width} flexDirection="row" gap="sm" alignItems="center" borderStyle="round" borderColor={colorOf(repoOf(p.cwd))} padding={1}>
               {ring(ui, p, 64)}
               <Box flexDirection="column" flexGrow={1} flexShrink={1}>
                 <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
-                {p.sessionId === rt.me && <Text dimColor size="caption">This session</Text>}
+                <Text size="caption">
+                  <Text color={colorOf(repoOf(p.cwd))} bold>■ {repoOf(p.cwd) || 'session'}</Text>
+                  {p.sessionId === rt.me && <Text dimColor> · this session</Text>}
+                </Text>
                 <Text size="footnote" color={STATE_THEME[p.state]} weight="medium">
                   ● {STATE_LABEL[p.state]}
                   {b.idleSince[p.sessionId] !== undefined && p.state !== 'working' && <Text dimColor> · idle {minutes(ui.now - b.idleSince[p.sessionId]!)}</Text>}

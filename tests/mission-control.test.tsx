@@ -226,6 +226,37 @@ test('the band shows what waits elsewhere, never this session', async ($, on) =>
   await b.unmount()
 })
 
+export const statusLine = (text: string | null = null) =>
+  ({ plugin: 'mission-control', component: 'StatusLine', surface: 'terminal', props: { text, isManaged: false, isWorking: false, maxRows: 5, columns: 100 }, view: {} }) as any
+
+test('the status line names the session by its repository, a worktree by its main checkout', async ($, on) => {
+  fakeMachine(on, { surfaces: ['terminal'], cwd: '/home/tester/shop/.claude/worktrees/agent-1' })
+  const ui = await startAndSync($, 'terminal')
+  await ui.unmount()
+  const s = await $.ui.mount(statusLine())
+  expect((await s.find({ type: 'Text', text: / shop / }))).toBeDefined()
+  await s.unmount()
+})
+
+test('the status line keeps the person\'s own status line under it', async ($, on) => {
+  fakeMachine(on, { surfaces: ['terminal'] })
+  const ui = await startAndSync($, 'terminal')
+  await ui.unmount()
+  const s = await $.ui.mount(statusLine('my own line'))
+  expect(await s.find({ type: 'Text', text: / tester / })).toBeDefined()
+  expect(await s.find({ type: 'engine' })).toBeDefined() // the line beneath, drawn by the engine
+  await s.unmount()
+})
+
+test('each repository gets its own color, kept across sessions', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  const ui = await startAndSync($, 'terminal')
+  await ui.unmount()
+  const colors = m.store.get('colors:v1') as Record<string, number>
+  expect(Object.keys(colors).sort()).toEqual(['shop', 'site', 'tester'])
+  expect(new Set(Object.values(colors)).size).toBe(3)
+})
+
 test('a conflict is shown first and answered in both sessions', async ($, on) => {
   const m = fakeMachine(on, {
     conflicts: [{
