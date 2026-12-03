@@ -1,7 +1,7 @@
 import type { EngineInterface as Engine } from 'claude-code'
 import type { Conflict, Decision, Project } from '../types'
 import { listSessions, readTranscript } from './sessions'
-import { TOWERS_KEY, ANSWERED_KEY, BOARD_KEY, WAITED_PREFIX, CACHE_KEY, CLAIM_SETTLE_MS, CONFLICT_CHECK_EVERY_MS, DECISIONS_KEY, LEADER_KEY, LEASE_MS, META_KEY, REFRESH_KEY, RESOLVED_KEY, RESUMMARIZE_AFTER_MS, SYNC_EVERY_MS, rt, updateBoard } from './state'
+import { PINS_KEY, TOWERS_KEY, ANSWERED_KEY, BOARD_KEY, WAITED_PREFIX, CACHE_KEY, CLAIM_SETTLE_MS, CONFLICT_CHECK_EVERY_MS, DECISIONS_KEY, LEADER_KEY, LEASE_MS, META_KEY, REFRESH_KEY, RESOLVED_KEY, RESUMMARIZE_AFTER_MS, SYNC_EVERY_MS, rt, updateBoard } from './state'
 import type { Answered, CacheEntry, Lease, Resolved, StoredBoard } from './state'
 import { forgetSelf, projectFrom, readAllSelf, selfCheck } from './live'
 import type { SelfReport } from './live'
@@ -9,6 +9,7 @@ import { notify } from './notify'
 import { readAllQueues } from './queue'
 import { detectConflicts, extract } from './summarize'
 import { assignColors } from './identity'
+import { nameMyTab } from './jump'
 import { dayKey, dedupeDecisions, hash, overlap, toDecisions, wasAnswered, words } from './util'
 
 export async function getBoard($: Engine): Promise<StoredBoard> {
@@ -166,6 +167,7 @@ export async function tick($: Engine, force = false): Promise<void> {
     }
     await loadFromStore($)
     await selfCheck($)
+    await nameMyTab($) // a summary may have renamed this session
   } catch {
     /* the next tick tries again */
   }
@@ -185,7 +187,8 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
   let waitedTodayMs = 0
   for (const k of (await $.store.keys()).filter(k => k.startsWith(today))) waitedTodayMs += Number((await $.store.get(k)) ?? 0)
   const idleSince = Object.fromEntries(selves.filter(r => r.state !== 'working').map(r => [r.id, r.since ?? r.atMs]))
-  const fp = `${JSON.stringify((await $.store.get(TOWERS_KEY)) ?? [])}|${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${waitedTodayMs}`
+  const pins = ((await $.store.get(PINS_KEY)) ?? []) as string[]
+  const fp = `${JSON.stringify((await $.store.get(TOWERS_KEY)) ?? [])}|${pins.join(',')}|${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${waitedTodayMs}`
   if (!always && fp === rt.loadedFp) return
   rt.loadedFp = fp
   // A watch-tower session watches; it is not work, so it stays off the board.
@@ -204,6 +207,10 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
     queues,
     idleSince,
     waitedTodayMs,
+    activity: Object.fromEntries(
+      selves.map(r => [r.id, { agents: r.agents ?? 0, worktrees: r.worktrees ?? 0, costUsd: r.costUsd ?? 0, workingSinceMs: r.state === 'working' ? (r.since ?? r.atMs) : null }]),
+    ),
+    pins: pins.filter(id => projects.some(p => p.sessionId === id)),
   }))
 }
 

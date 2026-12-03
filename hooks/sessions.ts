@@ -17,6 +17,8 @@ export type SessionRow = {
   transcript: string | null
   meta: Record<string, unknown>
   lastActiveMs: number | null
+  /** The session's process, to find its terminal by; null when unknown. */
+  pid: number | null
 }
 
 // The config folder is where this session's own transcript lives: <config>/projects/<folder>/<id>.jsonl.
@@ -93,6 +95,7 @@ export async function listSessions($: Engine): Promise<SessionRow[]> {
     if (transcript) known[id] = transcript
     const where = norm(cwd).split('/').filter(Boolean).slice(-2).join('/') || cwd
     out.push({
+      pid: typeof r.pid === 'number' ? r.pid : null,
       id,
       title: `${str(r.name) || 'Session'} (${r.entrypoint === 'cli' ? 'terminal' : str(r.entrypoint) || 'session'}, in ${where})`,
       cwd,

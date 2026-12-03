@@ -6,8 +6,15 @@ import { rt } from './state'
 
 const appleString = (s: string) => `"${s.replace(/[\\"]/g, '\\$&').replace(/\s+/g, ' ').slice(0, 220)}"`
 
-export async function notify($: Engine, title: string, body: string): Promise<void> {
+/** What an alert is about; each kind has its own sound, so it is told apart without looking. */
+export type AlertKind = 'needs' | 'ready' | 'done' | 'stuck'
+
+/** The plugin's own sound file for a kind of alert. */
+export const soundOf = (kind: AlertKind) => `assets/sounds/${kind}.wav`
+
+export async function notify($: Engine, title: string, body: string, kind: AlertKind = 'needs'): Promise<void> {
   if (!rt.settings.notifications) return
+  if (rt.settings.sounds) void $.audio.play({ asset: soundOf(kind) }).catch(() => undefined)
   const platform = (await $.session.info()).platform
   try {
     // A terminal "sends" a notification as a bell or escape code that an editor

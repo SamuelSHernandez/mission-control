@@ -1,5 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import { finishAlert } from '../hooks/live'
+import { stuckReason } from '../hooks/health'
+import { soundOf } from '../hooks/notify'
+import type { AlertKind } from '../hooks/notify'
 
 // A fake machine: two other sessions (one waiting on the person, one working)
 // plus the session the test runs as. Nothing here is a real person's data.
@@ -63,6 +66,8 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   const mtime: Record<string, number> = {}
   if (opts.decisions) store.set('decisions-v1', opts.decisions)
   const models: string[] = []
+  const toasts: string[] = []
+  const played: string[] = []
   on('session.id', () => ({ value: 'self' }))
   on('session.info', () => ({ value: { transcriptPath: `${ROOT}/projects/-home-tester/self.jsonl`, configRoot: ROOT, platform: opts.platform ?? 'linux' } }))
   on('session.cwd', () => ({ value: opts.cwd ?? '/home/tester' }))
@@ -77,7 +82,14 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_: any, e: any) => {
+    toasts.push(String(e.text ?? ''))
+    return { value: undefined }
+  })
+  on('audio.play', (_: any, e: any) => {
+    played.push(String(e.clip?.asset ?? e.asset ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
   on('store.get', (_: any, e: any) => ({ value: store.get(e.key) }))
   on('store.keys', () => ({ value: [...store.keys()] }))
   on('store.delete', (_: any, e: any) => {
@@ -112,6 +124,8 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   on('process.run', (_: any, e: any) => {
     runs.push([...e.argv])
     if (e.argv[0] === 'notify-send' || e.argv[0] === 'osascript') notified.push(e.argv.join(' '))
+    if (e.argv[0] === 'ps' && e.argv.includes('tty=')) return { value: { exitCode: 0, stdout: 'ttys016\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'osascript' && e.argv.includes('/dev/ttys016')) return { value: { exitCode: 0, stdout: 'ok\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'ps') return { value: { exitCode: 0, stdout: Object.values(REG).map((r: any) => r.pid).filter((pid: number) => pid !== 999).join('\n') + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -142,7 +156,7 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   })
   on('classic.PermissionRequest', () => ({}))
   on('session.end', () => ({}))
-  return { store, sent, models, notified, mtime, reads, runs, submitted, prompts }
+  return { store, sent, models, notified, mtime, reads, runs, submitted, prompts, toasts, played }
 }
 
 export const pane = (surface: 'desktop' | 'terminal' | 'vscode', bodyColumns = 120) =>
@@ -455,7 +469,7 @@ test('red team: question text cannot break out of the macOS notification command
     }),
   })
   const ui = await startAndSync($)
-  const script = m.runs.find(a => a[0] === 'osascript')?.[2] ?? ''
+  const script = m.runs.find(a => a[0] === 'osascript' && String(a[2]).includes('display notification'))?.[2] ?? ''
   expect(script).toContain('display notification')
   // Every quote the attacker wrote is escaped: only the six quotes of the three literals remain.
   expect(script.replace(/\\"/g, '').split('"').length - 1).toBe(6)
@@ -863,5 +877,95 @@ test('/mc watch makes this terminal the watch tower, kept off the board', async 
   await ui.press({ key: 'tab-projects' })
   expect(await ui.find({ key: 'open-sess-a' })).toBeDefined()
   expect(await ui.find({ key: 'open-self' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a session looks stuck when its summary says so or it works 90 minutes without stopping, never once done', () => {
+  const p = { state: 'working', project: 'X' } as any
+  const a = (minutesAgo: number) => ({ agents: 0, worktrees: 0, costUsd: 0, workingSinceMs: NOW - minutesAgo * 60_000 })
+  expect(stuckReason({ ...p, stuck: 'Same test failing again' }, undefined, NOW)).toBe('Same test failing again')
+  expect(stuckReason(p, a(30), NOW)).toBeNull()
+  expect(stuckReason(p, a(125), NOW)).toBe('Working 2h 5m without stopping')
+  expect(stuckReason({ ...p, state: 'done', stuck: 'loop' }, a(300), NOW)).toBeNull()
+})
+
+test('each kind of alert has its own sound, and a waiting session plays the "needs you" one', async ($, on) => {
+  expect(['needs', 'ready', 'done', 'stuck'].map(k => soundOf(k as AlertKind))).toEqual(['assets/sounds/needs.wav', 'assets/sounds/ready.wav', 'assets/sounds/done.wav', 'assets/sounds/stuck.wav'])
+  expect(finishAlert({ project: 'X', since: [], next: '', state: 'done' } as any)?.kind).toBe('done')
+  const m = fakeMachine(on)
+  const ui = await startAndSync($)
+  expect(m.played).toEqual(['assets/sounds/needs.wav'])
+  await ui.unmount()
+})
+
+test('red team: a project name cannot break out of the tab-naming script', async ($, on) => {
+  const evil = 'x" & (do shell script "touch /tmp/pwned") & "'
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  const project = { sessionId: 'self', title: 'me', project: evil, goal: '', phase: 1, state: 'working', next: '', since: [], touches: [], ask: null, lastActiveMs: NOW, cwd: '/home/tester', transcript: '', readFp: '' }
+  m.store.set('self-v1:self', { id: 'self', state: 'idle', atMs: NOW, since: NOW, project, asking: null, permission: '', reminded: false, autoProceeded: '' })
+  const ui = await startAndSync($, 'terminal')
+  await ui.unmount()
+  const named = m.runs.filter(a => a[0] === 'osascript' && a.includes('name'))
+  expect(named.length).toBeGreaterThan(0)
+  expect(named.at(-1)?.at(-1)).toBe(evil.slice(0, 60)) // the name, as an argument
+  for (const r of named) {
+    const script = r.filter((x, i) => r[i - 1] === '-e').join('\n')
+    expect(script).not.toContain('pwned') // the name rides only as an argument
+  }
+})
+
+test('finished sessions move to the Done tray, off the main cards', async ($, on) => {
+  const extracted = { ...EXTRACTED, site: { ...(EXTRACTED.site as object), state: 'done', next: 'Nothing left' } }
+  const registry = { ...REGISTRY, '102.json': { ...(REGISTRY['102.json'] as object), status: 'idle' } } // a busy session reads as working
+  fakeMachine(on, { surfaces: ['terminal'], extracted, registry })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ key: 'done-sess-b' })).toBeDefined()
+  expect(await ui.find({ key: 't-sess-b' })).toBeUndefined()
+  expect(await ui.find({ key: 't-sess-a' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('with a pin, quiet sessions shrink to tiles while pinned and waiting ones keep their cards', async ($, on) => {
+  fakeMachine(on, { surfaces: ['terminal'] })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  await ui.press({ key: 'pin-self' })
+  expect(await ui.find({ key: 't-self' })).toBeDefined() // pinned
+  expect(await ui.find({ key: 't-sess-a' })).toBeDefined() // needs you
+  expect(await ui.find({ key: 'tile-sess-b' })).toBeDefined() // quiet
+  await ui.press({ key: 'pin-self' })
+  expect(await ui.find({ key: 't-sess-b' })).toBeDefined() // no pins, all cards again
+  await ui.unmount()
+})
+
+test('Go to brings the session\'s Ghostty terminal forward by its tty, passed as an argument', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  await ui.press({ key: 'go-sess-a' })
+  const call = m.runs.find(r => r[0] === 'osascript' && r.at(-1) === 'focus')
+  expect(call?.slice(-2)).toEqual(['/dev/ttys016', 'focus'])
+  expect(call?.filter(x => x.includes('ttys016')).length).toBe(1) // never inside the script's text
+  expect(m.toasts.some(t => t.includes("Couldn't find"))).toBe(false)
+  await ui.unmount()
+})
+
+test('a card shows what a session runs and spends, and flags it stuck after a long unbroken stretch', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  m.store.set('self-v1:sess-b', { id: 'sess-b', state: 'working', atMs: NOW, since: NOW - 120 * 60_000, project: null, asking: null, permission: '', reminded: false, autoProceeded: '', agents: 2, worktrees: 3, costUsd: 4.2 })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ type: 'Text', text: /2 agents · 3 worktrees · ~\$4\.20 so far/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Looks stuck: Working 2h 0m without stopping/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a summary that sees a loop marks the session stuck on its card', async ($, on) => {
+  const extracted = { ...EXTRACTED, site: { ...(EXTRACTED.site as object), stuck: 'Same build error three times' } }
+  fakeMachine(on, { surfaces: ['terminal'], extracted })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ type: 'Text', text: /Looks stuck: Same build error three times/ })).toBeDefined()
   await ui.unmount()
 })
