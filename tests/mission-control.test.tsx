@@ -148,7 +148,7 @@ export function fakeMachine(on: any, opts: Opts = {}) {
     submitted.push({ text: e.text, asUser: !!e.asUser || e.origin?.asUser === true })
     return { text: e.text, context: e.context }
   })
-  on('turn.start', () => ({}))
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({}))
   on('tool.call', () => {
     opts.duringTool?.(store)
@@ -878,6 +878,37 @@ test('/mc watch makes this terminal the watch tower, kept off the board', async 
   expect(await ui.find({ key: 'open-sess-a' })).toBeDefined()
   expect(await ui.find({ key: 'open-self' })).toBeUndefined()
   await ui.unmount()
+})
+
+test('a session that opens /mc before any work is only watching: it stays off the board until it works', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], transcripts: { ...TRANSCRIPTS, self: '' } })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'mc', args: '' } as any)
+  expect(m.store.get('towers:v1')).toEqual(['self'])
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ key: 'open-sess-a' })).toBeDefined()
+  expect(await ui.find({ key: 'open-self' })).toBeUndefined()
+  await ui.unmount()
+  // Asked for work, it is one of the sessions again.
+  await $.turn.start({ turnId: 't1' } as any)
+  expect(m.store.get('towers:v1')).toEqual([])
+})
+
+test('a session that has done work stays on the board when it opens /mc', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'mc', args: '' } as any)
+  expect(m.store.get('towers:v1')).toBeUndefined()
+})
+
+test('/mc watch keeps the tower off the board even once it is asked something', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], transcripts: { ...TRANSCRIPTS, self: '' } })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'mc', args: 'watch' } as any)
+  await $.turn.start({ turnId: 't1' } as any)
+  expect(m.store.get('towers:v1')).toEqual(['self'])
 })
 
 test('a session looks stuck when its summary says so or it works 90 minutes without stopping, never once done', () => {

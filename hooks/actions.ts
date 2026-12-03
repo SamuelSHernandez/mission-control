@@ -1,6 +1,6 @@
 import type { EngineInterface as Engine } from 'claude-code'
 import type { Ask, Conflict, Decision, Project } from '../types'
-import { listSessions } from './sessions'
+import { listSessions, readTranscript } from './sessions'
 import { PINS_KEY, TOWERS_KEY, ANSWERED_KEY, APP_SESSIONS, BOARD_KEY, DECISIONS_KEY, PANE, RESOLVED_KEY, TITLE, readBoard, rt, updateView } from './state'
 import type { Answered, Resolved, StoredBoard } from './state'
 import { getBoard, loadFromStore, tick } from './sync'
@@ -120,6 +120,23 @@ export async function becomeTower($: Engine): Promise<void> {
 export async function forgetTower($: Engine, id: string): Promise<void> {
   const towers = ((await $.store.get(TOWERS_KEY)) ?? []) as string[]
   if (towers.includes(id)) await $.store.set(TOWERS_KEY, towers.filter(t => t !== id))
+}
+
+/**
+ * Whether the person has asked this session for anything yet. A session that
+ * opens /mc before that is there to watch: on the board it would take a slot
+ * that belongs to real work. Typed slash commands don't count; neither does
+ * anything that isn't the person's own words.
+ */
+export async function hasOwnWork($: Engine): Promise<boolean> {
+  if (rt.worked) return true
+  const path = (await $.session.info()).transcriptPath
+  if (!path) return false
+  try {
+    return (await readTranscript($, path)).personSaid.trim() !== ''
+  } catch {
+    return false // no transcript yet: nothing was asked
+  }
 }
 
 /** Pins a session to keep its full card while the rest go quiet, or unpins it. */
