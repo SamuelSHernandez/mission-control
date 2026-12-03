@@ -2,6 +2,10 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- The session you run `/mc` from no longer shows up on its own board. A session that opens `/mc` before doing any work is only watching, so it stays off the board until you give it work. `/mc watch` still makes a permanent watch tower.
+
 ## 0.3.0
 
 Built around one goal: less time between a session stopping and you acting on it.

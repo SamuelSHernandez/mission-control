@@ -92,7 +92,9 @@ export const rt = {
   lastContextFp: '', // what the context note last told this session
   timers: [] as { cancel: () => void }[],
   colors: {} as Record<string, number>, // each repository's color (identity.ts)
-  isTower: false, // this session runs as the watch tower (`/mc watch`)
+  isTower: false, // this session runs as the watch tower (`/mc watch`, or `/mc` before any work)
+  worked: false, // a turn of this session's own has started
+  towerUntilWork: false, // it became the tower by opening /mc first; its first prompt puts it back on the board
   agents: new Set<string>(), // subagents running in this session now
   tabName: '', // what this session last named its terminal tab
   seen: null as { atMs: number; states: Record<string, string>; stuck: string[] } | null, // the board as the person last saw it

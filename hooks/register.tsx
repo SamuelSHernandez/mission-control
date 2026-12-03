@@ -1,5 +1,5 @@
 import type { Register } from 'claude-code'
-import { becomeTower, forgetTower, openBoard } from './actions'
+import { becomeTower, forgetTower, hasOwnWork, openBoard } from './actions'
 import { DECISION_FORMAT, contextBlock } from './context'
 import { TOWERS_KEY, PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
 import { askFromQuestionTool, forgetSelf, measureSelf, readSelf, report, selfCheck, summarizeSelf } from './live'
@@ -40,7 +40,17 @@ export const register: Register = (on, options) => {
   // Live status: each session says what it's doing the moment it changes.
   // Subagents' turns and tools are the session's own work, not a change of state.
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) await report($, { state: 'working', asking: null, permission: '' })
+    if (!e.agentId) {
+      rt.worked = true
+      // A session that opened /mc before any work was only watching; now it works, so it's back on the board.
+      if (rt.towerUntilWork) {
+        rt.towerUntilWork = false
+        rt.isTower = false
+        await forgetTower($, rt.me)
+        void nameMyTab($).catch(ignore)
+      }
+      await report($, { state: 'working', asking: null, permission: '' })
+    }
     else if (!rt.agents.has(e.agentId)) {
       rt.agents.add(e.agentId)
       await report($, { agents: rt.agents.size })
@@ -80,9 +90,17 @@ export const register: Register = (on, options) => {
     on('command.run', { command }, async ($, e) => {
       if (/^\s*watch\s*$/i.test(e.args ?? '')) {
         await becomeTower($)
+        rt.towerUntilWork = false // asked for by name: it stays the tower
         await openBoard($)
         void nameMyTab($).catch(ignore)
         return { text: 'This terminal is now the watch tower: the board fills it, and this session stays off the board. Esc lets you type; click the board to go back.' }
+      }
+      // Opened before any work of its own, this session is only watching, and
+      // stays off the board rather than take a slot from a session that works.
+      if (!rt.isTower && !(await hasOwnWork($))) {
+        await becomeTower($)
+        rt.towerUntilWork = true
+        void nameMyTab($).catch(ignore)
       }
       await openBoard($)
       return { text: rt.isTower ? 'Mission Control opened.' : 'Mission Control opened. Esc closes it. Run /mc watch to make this terminal the watch tower.' }

@@ -67,6 +67,7 @@ From a folder (no install step, handy for trying changes): put this folder anywh
   - **To decide**: everything waiting on you, most costly first (conflicts, then choices that can't be undone, then whatever has waited longest). Each card explains the situation, the options and what each leads to, Claude's recommendation and confidence, and whether the choice can be undone.
   - **Projects**: a tile per session, with its stage (Plan › Build › Test › Review › Ship), how long it has been idle, and its **Up next** tasks.
   - **Decided**: your decision record, as a chart and a timeline. If you change your mind, the new answer replaces the old one.
+- **The session you watch from isn't one of the sessions.** A session that opens `/mc` before you've asked it for anything is only watching, so it stays off the board instead of taking a slot from real work. Once you give it work, it joins the board. `/mc watch` makes a terminal the watch tower for good: the board fills it, and it stays off the board.
 - **Live status.** Each session reports the moment it starts working, asks a question, hits a permission prompt or finishes. You see it within seconds, and get a notification.
 - **Up next.** Queue tasks for a session; the next one starts the moment it finishes.
 - **Fewer stops.** Sessions are asked to finish everything that doesn't depend on your answer first, ask all their questions at once, and phrase each one so it stands alone.
