@@ -21,7 +21,7 @@ export const register: Register = (on, options) => {
     rt.myCwd = await $.session.cwd()
     rt.isTower = (((await $.store.get(TOWERS_KEY)) ?? []) as string[]).includes(rt.me)
     $.ui.status(undefined) // the band above the prompt says it; clears what an older version set
-    await assignColors($, [rt.myCwd]).catch(ignore) // this session's color, from its first drawing
+    await assignColors($, [rt.me]).catch(ignore) // this session's color, from its first drawing
     for (const name of COMMANDS) await $.command.register({ name, description: 'Mission Control: every session at a glance' })
     // The desktop app docks the pane beside the chat, so open it there unasked.
     // In a terminal or the VS Code panel it opens with /mc.

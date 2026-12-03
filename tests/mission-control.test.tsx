@@ -230,7 +230,7 @@ test('the band shows what waits elsewhere, never this session', async ($, on) =>
 export const statusLine = (text: string | null = null) =>
   ({ plugin: 'mission-control', component: 'StatusLine', surface: 'terminal', props: { text, isManaged: false, isWorking: false, maxRows: 5, columns: 100 }, view: {} }) as any
 
-test('the status line names the session by its repository, a worktree by its main checkout', async ($, on) => {
+test('the status line names a session with no summary yet by its repository, a worktree by its main checkout', async ($, on) => {
   fakeMachine(on, { surfaces: ['terminal'], cwd: '/home/tester/shop/.claude/worktrees/agent-1' })
   const ui = await startAndSync($, 'terminal')
   await ui.unmount()
@@ -244,18 +244,29 @@ test('the status line keeps the person\'s own status line under it', async ($, o
   const ui = await startAndSync($, 'terminal')
   await ui.unmount()
   const s = await $.ui.mount(statusLine('my own line'))
-  expect(await s.find({ type: 'Text', text: / tester / })).toBeDefined()
+  expect(await s.find({ type: 'Text', text: / (Session|Self) / })).toBeDefined() // a home folder is no repository
   expect(await s.find({ type: 'engine' })).toBeDefined() // the line beneath, drawn by the engine
   await s.unmount()
 })
 
-test('each repository gets its own color, kept across sessions', async ($, on) => {
+test('every open session gets its own color, even in the same folder, and an ended one frees its color', async ($, on) => {
   const m = fakeMachine(on, { surfaces: ['terminal'] })
+  m.store.set('colors:v2', { 'sess-gone': 0 })
   const ui = await startAndSync($, 'terminal')
   await ui.unmount()
-  const colors = m.store.get('colors:v1') as Record<string, number>
-  expect(Object.keys(colors).sort()).toEqual(['shop', 'site', 'tester'])
+  const colors = m.store.get('colors:v2') as Record<string, number>
+  expect(Object.keys(colors).sort()).toEqual(['self', 'sess-a', 'sess-b'])
   expect(new Set(Object.values(colors)).size).toBe(3)
+  expect(Object.values(colors)).toContain(0) // the ended session's color went to an open one
+})
+
+test('the watch tower labels itself Mission Control, not as one of the sessions', async ($, on) => {
+  fakeMachine(on, { surfaces: ['terminal'] })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'mc', args: 'watch' } as any)
+  const s = await $.ui.mount(statusLine())
+  expect(await s.find({ type: 'Text', text: /◆ Mission Control/ })).toBeDefined()
+  await s.unmount()
 })
 
 test('a conflict is shown first and answered in both sessions', async ($, on) => {

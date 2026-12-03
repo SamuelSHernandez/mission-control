@@ -59,7 +59,7 @@ export async function renderBand($: Engine, e: RenderInput<'AbovePrompt'>, next:
           ) : (
             <Text>
               <Text dimColor> · </Text>
-              <Text color={colorOf(repoOf(top.p.cwd))} bold>{top.p.project}</Text>
+              <Text color={colorOf(top.p.sessionId)} bold>{top.p.project}</Text>
               <Text dimColor>: {askOf(top).q}</Text>
             </Text>
           )}
@@ -84,21 +84,28 @@ export async function renderBand($: Engine, e: RenderInput<'AbovePrompt'>, next:
 // The status line: which work this window is
 // ---------------------------------------------------------------------------
 
-// The session's repository on its color, then what it is doing, so windows
-// side by side tell apart at a glance. A statusLine command of the person's
+// What the session is doing on its own color, then its repository, so windows
+// side by side tell apart at a glance; the watch tower says it is the tower. A statusLine command of the person's
 // own, and what other mods draw here, keep their rows under this one.
 export async function renderStatusLine($: Engine, e: RenderInput<'StatusLine'>, next: (e: RenderInput<'StatusLine'>) => Promise<RenderElement>) {
   if (!rt.settings.sessionLabel) return next(e)
   const b = await readBoard($)
-  const { repo, task } = labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd)
-  if (!repo) return next(e)
   const { Box, Text } = $.ui.resolve(e)
-  const line = (
+  // The watch tower is not one of the sessions: it says what it is.
+  const line = rt.isTower ? (
     <Text wrap="truncate-end">
-      <Text backgroundColor={colorOf(repo)} color="#111111" bold> {repo} </Text>
-      {task && <Text color={colorOf(repo)} bold> {task}</Text>}
+      <Text backgroundColor="#e6e6e6" color="#111111" bold> ◆ Mission Control </Text>
+      <Text dimColor> watching {b.projects.length} session{b.projects.length === 1 ? '' : 's'}</Text>
     </Text>
-  )
+  ) : (() => {
+    const { name, repo } = labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd)
+    return (
+      <Text wrap="truncate-end">
+        <Text backgroundColor={colorOf(rt.me)} color="#111111" bold> {name} </Text>
+        {repo && <Text color={colorOf(rt.me)}> {repo}</Text>}
+      </Text>
+    )
+  })()
   return (
     <Box flexDirection="column">
       {line}
@@ -210,7 +217,7 @@ function askCard($: Engine, ui: Ui, item: Item, showMeta: boolean, hotkeys = fal
     <Box flexDirection="column" gap="sm" borderStyle="round" borderColor={isConflict ? 'error' : 'warning'} padding={1}>
       <Box flexDirection="row" gap="md" flexWrap="wrap">
         <Text color={isConflict ? 'error' : 'warning'} weight="semibold" size="caption">{isConflict ? '⚠ CONFLICT' : '● NEXT DECISION'}</Text>
-        <Text weight="semibold" size="caption" color={item.kind === 'ask' ? colorOf(repoOf(item.p.cwd)) : undefined}>{who}</Text>
+        <Text weight="semibold" size="caption" color={item.kind === 'ask' ? colorOf(item.p.sessionId) : undefined}>{who}</Text>
         {showMeta && (
           <Text dimColor size="caption">
             {item.waitMs !== null ? `waiting ${minutes(ui.now - item.waitMs)}` : ''}
@@ -468,13 +475,13 @@ function projectsView($: Engine, ui: Ui, cols: number) {
         {sorted.map(p => {
           const conflict = conflictsFor(b, p.sessionId)[0]
           return (
-            <Box key={`t-${p.sessionId}`} width={width} flexDirection="row" gap="sm" alignItems="center" borderStyle="round" borderColor={colorOf(repoOf(p.cwd))} padding={1}>
+            <Box key={`t-${p.sessionId}`} width={width} flexDirection="row" gap="sm" alignItems="center" borderStyle="round" borderColor={colorOf(p.sessionId)} padding={1}>
               {ring(ui, p, 64)}
               <Box flexDirection="column" flexGrow={1} flexShrink={1}>
                 <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
                 <Text size="caption">
-                  <Text color={colorOf(repoOf(p.cwd))} bold>■ {repoOf(p.cwd) || 'session'}</Text>
-                  {p.sessionId === rt.me && <Text dimColor> · this session</Text>}
+                  <Text color={colorOf(p.sessionId)} bold>■</Text>
+                  <Text dimColor> {repoOf(p.cwd) || 'home folder'}{p.sessionId === rt.me ? ' · this session' : ''}</Text>
                 </Text>
                 <Text size="footnote" color={STATE_THEME[p.state]} weight="medium">
                   ● {STATE_LABEL[p.state]}

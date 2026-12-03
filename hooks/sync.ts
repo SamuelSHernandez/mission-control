@@ -192,7 +192,8 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
   const towers = new Set(((await $.store.get(TOWERS_KEY)) ?? []) as string[])
   const projects = compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now).filter(p => !towers.has(p.sessionId))
   // Colors first, so the redraw the board's update brings already has them.
-  await assignColors($, [rt.myCwd, ...projects.map(p => p.cwd)])
+  const open = [rt.me, ...projects.map(p => p.sessionId)]
+  await assignColors($, open, open)
   await updateBoard($, b => ({
     ...b,
     projects,
