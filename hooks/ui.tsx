@@ -450,6 +450,50 @@ function decideView($: Engine, ui: Ui) {
   )
 }
 
+// Past this many sessions the cards give way to one row each, so a dozen or
+// more fit on one screen.
+const CARDS_UP_TO = 6
+
+// Where a session stands, in the words the person acts on.
+const ROW_STATE: Record<Project['state'], string> = {
+  needs_you: 'needs you',
+  working: 'working',
+  review: 'ready to check',
+  stalled: 'stopped',
+  done: 'done · can close',
+}
+
+// One row per session: its color and repository, what it is doing, where it
+// stands, how long it has sat, and the line that matters most (a conflict, a
+// question, or what's next).
+function sessionRows($: Engine, ui: Ui, sorted: Project[]) {
+  const { Box, Text, Button } = ui.el
+  const { b } = ui
+  return (
+    <Box flexDirection="column">
+      {sorted.map(p => {
+        const repo = repoOf(p.cwd) || 'session'
+        const conflict = conflictsFor(b, p.sessionId)[0]
+        const idle = b.idleSince[p.sessionId] !== undefined && p.state !== 'working' ? minutes(ui.now - b.idleSince[p.sessionId]!) : ''
+        return (
+          <Box key={`r-${p.sessionId}`} flexDirection="row" gap="sm" alignItems="center">
+            <Text color={colorOf(repo)} bold wrap="truncate-end">■ {repo.slice(0, 16).padEnd(16)}</Text>
+            <Box width={26}>
+              <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
+            </Box>
+            <Text color={STATE_THEME[p.state]} weight="medium">{`● ${ROW_STATE[p.state]}`.padEnd(17)}</Text>
+            <Text dimColor>{(idle ? `${idle}` : '').padStart(6)}</Text>
+            <Text dimColor>{PHASES.map((_, i) => (i <= p.phase ? '■' : '□')).join('')}</Text>
+            <Text color={conflict ? 'error' : undefined} dimColor={!conflict && !p.ask} wrap="truncate-end">
+              {conflict ? `⚠ ${conflict.q}` : p.ask ? p.ask.q : p.next}{p.sessionId === rt.me ? ' · this session' : ''}
+            </Text>
+          </Box>
+        )
+      })}
+    </Box>
+  )
+}
+
 function projectsView($: Engine, ui: Ui, cols: number) {
   const { Box, Text, Button } = ui.el
   const { b } = ui
@@ -464,6 +508,7 @@ function projectsView($: Engine, ui: Ui, cols: number) {
       {b.projects.length === 0 && (
         <Text dimColor>{b.syncing ? 'Reading your sessions…' : "No other sessions yet. Start sessions and they'll show up here within a couple of minutes."}</Text>
       )}
+      {sorted.length > CARDS_UP_TO || cols < 76 ? sessionRows($, ui, sorted) : (
       <Box flexDirection="row" flexWrap="wrap" gap="sm">
         {sorted.map(p => {
           const conflict = conflictsFor(b, p.sessionId)[0]
@@ -488,7 +533,8 @@ function projectsView($: Engine, ui: Ui, cols: number) {
           )
         })}
       </Box>
-      {b.projects.length > 0 && <Text dimColor size="caption">Ring: Plan › Build › Test › Review › Ship. Click a project name for details.</Text>}
+      )}
+      {b.projects.length > 0 && <Text dimColor size="caption">{sorted.length > CARDS_UP_TO || cols < 76 ? 'Plan › Build › Test › Review › Ship. Click a session for details.' : 'Ring: Plan › Build › Test › Review › Ship. Click a project name for details.'}</Text>}
     </Box>
   )
 }

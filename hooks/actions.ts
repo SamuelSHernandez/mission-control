@@ -1,7 +1,7 @@
 import type { EngineInterface as Engine } from 'claude-code'
 import type { Ask, Conflict, Decision, Project } from '../types'
 import { listSessions } from './sessions'
-import { ANSWERED_KEY, APP_SESSIONS, BOARD_KEY, DECISIONS_KEY, PANE, RESOLVED_KEY, TITLE, readBoard, rt, updateView } from './state'
+import { TOWERS_KEY, ANSWERED_KEY, APP_SESSIONS, BOARD_KEY, DECISIONS_KEY, PANE, RESOLVED_KEY, TITLE, readBoard, rt, updateView } from './state'
 import type { Answered, Resolved, StoredBoard } from './state'
 import { getBoard, loadFromStore, tick } from './sync'
 import { answerMessage, conflictMessage } from './messages'
@@ -109,6 +109,17 @@ export async function answerConflict($: Engine, c: Conflict, index: number, proj
 }
 
 // ---------------------------------------------------------------------------
+
+/** Makes this session the watch tower: the board stays its whole window, and the session itself is left off it. */
+export async function becomeTower($: Engine): Promise<void> {
+  const towers = ((await $.store.get(TOWERS_KEY)) ?? []) as string[]
+  if (!towers.includes(rt.me)) await $.store.set(TOWERS_KEY, [...towers, rt.me].slice(-20))
+  rt.isTower = true
+}
+export async function forgetTower($: Engine, id: string): Promise<void> {
+  const towers = ((await $.store.get(TOWERS_KEY)) ?? []) as string[]
+  if (towers.includes(id)) await $.store.set(TOWERS_KEY, towers.filter(t => t !== id))
+}
 
 export async function openBoard($: Engine): Promise<void> {
   // Open where the work is: what's waiting, if anything is.

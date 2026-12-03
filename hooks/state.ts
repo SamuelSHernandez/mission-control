@@ -4,6 +4,7 @@ import type { Board, Conflict, Decision, Project, View } from '../types'
 
 // Settings, shared state and the keys of what sessions share in $.store.
 export const PANE = 'mission-control'
+export const TOWERS_KEY = 'towers:v1' // sessions run as the watch tower, kept off the board
 export const TITLE = 'Mission Control'
 export const APP_SESSIONS = 'ccd_session_mgmt' // the desktop app's session tools; absent elsewhere
 export const SYNC_EVERY_MS = 90_000
@@ -88,6 +89,7 @@ export const rt = {
   lastContextFp: '', // what the context note last told this session
   timers: [] as { cancel: () => void }[],
   colors: {} as Record<string, number>, // each repository's color (identity.ts)
+  isTower: false, // this session runs as the watch tower (`/mc watch`)
 }
 
 // The engine only follows a state value back to its atom inside this file, so

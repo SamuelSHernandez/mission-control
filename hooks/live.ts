@@ -137,6 +137,7 @@ let lastSummaryMs = 0
 export async function summarizeSelf($: Engine): Promise<void> {
   const now = await $.clock.now()
   if (summarizing || now - lastSummaryMs < SELF_SUMMARY_MIN_MS) return
+  if (rt.isTower) return // the tower watches; there is nothing of its own to summarize
   summarizing = true
   lastSummaryMs = now
   try {
@@ -166,13 +167,27 @@ export async function summarizeSelf($: Engine): Promise<void> {
     const current = await readSelf($, rt.me)
     const state: SelfState = current?.state === 'working' ? 'working' : 'idle'
     const wasAsking = current?.project?.ask?.q
+    const wasState = current?.project?.state
     await report($, { project, state, asking: current?.state === 'asking' ? current.asking : null })
     if (state === 'idle' && project.ask && project.ask.q !== wasAsking) await notify($, `${project.project} needs you`, project.ask.q)
+    else if (state === 'idle' && project.state !== wasState) {
+      const alert = finishAlert(project)
+      if (alert) await notify($, alert.title, alert.body)
+    }
   } catch {
     /* the next turn tries again */
   } finally {
     summarizing = false
   }
+}
+
+// What the person hears when a session's work changes hands back to them:
+// ready to check, finished (its terminal can close), or stopped short.
+export function finishAlert(p: Project): { title: string; body: string } | null {
+  if (p.state === 'review') return { title: `${p.project} is ready to check`, body: p.since[0] ?? p.next }
+  if (p.state === 'done') return { title: `${p.project} is done`, body: 'Nothing left to do. You can close its terminal.' }
+  if (p.state === 'stalled') return { title: `${p.project} stopped`, body: p.next || 'It stopped before finishing.' }
+  return null
 }
 
 // The board's view of a session that reports on itself.

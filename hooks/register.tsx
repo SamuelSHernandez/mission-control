@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
-import { openBoard } from './actions'
+import { becomeTower, forgetTower, openBoard } from './actions'
 import { DECISION_FORMAT, contextBlock } from './context'
-import { PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
+import { TOWERS_KEY, PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
 import { askFromQuestionTool, forgetSelf, readSelf, report, selfCheck, summarizeSelf } from './live'
 import { forgetQueue } from './queue'
 import { loadFromStore, tick } from './sync'
@@ -19,6 +19,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     rt.me = await $.session.id()
     rt.myCwd = await $.session.cwd()
+    rt.isTower = (((await $.store.get(TOWERS_KEY)) ?? []) as string[]).includes(rt.me)
     $.ui.status(undefined) // the band above the prompt says it; clears what an older version set
     await assignColors($, [rt.myCwd]).catch(ignore) // this session's color, from its first drawing
     for (const name of COMMANDS) await $.command.register({ name, description: 'Mission Control: every session at a glance' })
@@ -62,13 +63,19 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     await forgetSelf($, rt.me)
     await forgetQueue($, rt.me)
+    await forgetTower($, rt.me)
     return next(e)
   })
 
   for (const command of COMMANDS) {
-    on('command.run', { command }, async $ => {
+    on('command.run', { command }, async ($, e) => {
+      if (/^\s*watch\s*$/i.test(e.args ?? '')) {
+        await becomeTower($)
+        await openBoard($)
+        return { text: 'This terminal is now the watch tower: the board fills it, and this session stays off the board. Esc lets you type; click the board to go back.' }
+      }
       await openBoard($)
-      return { text: 'Mission Control opened. Esc closes it.' }
+      return { text: 'Mission Control opened. Esc closes it. Run /mc watch to make this terminal the watch tower.' }
     })
   }
 

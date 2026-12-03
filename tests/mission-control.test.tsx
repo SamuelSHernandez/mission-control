@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { finishAlert } from '../hooks/live'
 
 // A fake machine: two other sessions (one waiting on the person, one working)
 // plus the session the test runs as. Nothing here is a real person's data.
@@ -111,7 +112,7 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   on('process.run', (_: any, e: any) => {
     runs.push([...e.argv])
     if (e.argv[0] === 'notify-send' || e.argv[0] === 'osascript') notified.push(e.argv.join(' '))
-    if (e.argv[0] === 'ps') return { value: { exitCode: 0, stdout: '101\n102\n103\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'ps') return { value: { exitCode: 0, stdout: Object.values(REG).map((r: any) => r.pid).filter((pid: number) => pid !== 999).join('\n') + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('model.complete', (_: any, e: any) => {
@@ -830,5 +831,44 @@ test('the summary is told which reply is the last, so an older question is not p
   expect(marker).toBeGreaterThan(-1)
   expect(p.indexOf('Apply the repo plan')).toBeGreaterThan(marker) // the last question comes after the marker
   expect(p.indexOf('fix the double-answer bug')).toBeLessThan(marker) // the older one before it
+  await ui.unmount()
+})
+
+test('a session handing work back says so: ready to check, done and closable, or stopped', async () => {
+  const p = { project: 'Export fix', since: ['Tests pass'], next: 'Waiting' } as any
+  expect(finishAlert({ ...p, state: 'review' })?.title).toBe('Export fix is ready to check')
+  expect(finishAlert({ ...p, state: 'done' })?.body).toContain('close its terminal')
+  expect(finishAlert({ ...p, state: 'stalled' })?.title).toBe('Export fix stopped')
+  expect(finishAlert({ ...p, state: 'working' })).toBeNull()
+})
+
+test('/mc watch makes this terminal the watch tower, kept off the board', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'mc', args: 'watch' } as any)
+  expect(m.store.get('towers:v1')).toEqual(['self'])
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ key: 'open-sess-a' })).toBeDefined()
+  expect(await ui.find({ key: 'open-self' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('past six sessions the board shows one row each', async ($, on) => {
+  const registry: Record<string, object> = {}
+  const transcripts: Record<string, string> = {}
+  const extracted: Record<string, object> = {}
+  for (let i = 0; i < 8; i++) {
+    registry[`${200 + i}.json`] = { pid: 200 + i, sessionId: `s${i}`, cwd: `/home/tester/repo${i}`, name: `work${i}`, status: 'idle', entrypoint: 'cli', updatedAt: NOW - 60_000 }
+    transcripts[`s${i}`] = [line('user', `Task ${i}`, 5), line('assistant', 'Done.', 4)].join('\n')
+    extracted[`work${i}`] = { project: `Task ${i}`, goal: '', phase: 2, state: 'review', next: 'Check it', since: [], touches: [], ask: null, decisions: [] }
+  }
+  fakeMachine(on, { surfaces: ['terminal'], registry, transcripts, extracted })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ key: 'r-s0' })).toBeDefined()
+  expect(await ui.find({ key: 't-s0' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /ready to check/ })).toBeDefined()
   await ui.unmount()
 })

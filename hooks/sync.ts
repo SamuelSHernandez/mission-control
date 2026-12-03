@@ -1,7 +1,7 @@
 import type { EngineInterface as Engine } from 'claude-code'
 import type { Conflict, Decision, Project } from '../types'
 import { listSessions, readTranscript } from './sessions'
-import { ANSWERED_KEY, BOARD_KEY, WAITED_PREFIX, CACHE_KEY, CLAIM_SETTLE_MS, CONFLICT_CHECK_EVERY_MS, DECISIONS_KEY, LEADER_KEY, LEASE_MS, META_KEY, REFRESH_KEY, RESOLVED_KEY, RESUMMARIZE_AFTER_MS, SYNC_EVERY_MS, rt, updateBoard } from './state'
+import { TOWERS_KEY, ANSWERED_KEY, BOARD_KEY, WAITED_PREFIX, CACHE_KEY, CLAIM_SETTLE_MS, CONFLICT_CHECK_EVERY_MS, DECISIONS_KEY, LEADER_KEY, LEASE_MS, META_KEY, REFRESH_KEY, RESOLVED_KEY, RESUMMARIZE_AFTER_MS, SYNC_EVERY_MS, rt, updateBoard } from './state'
 import type { Answered, CacheEntry, Lease, Resolved, StoredBoard } from './state'
 import { forgetSelf, projectFrom, readAllSelf, selfCheck } from './live'
 import type { SelfReport } from './live'
@@ -185,10 +185,12 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
   let waitedTodayMs = 0
   for (const k of (await $.store.keys()).filter(k => k.startsWith(today))) waitedTodayMs += Number((await $.store.get(k)) ?? 0)
   const idleSince = Object.fromEntries(selves.filter(r => r.state !== 'working').map(r => [r.id, r.since ?? r.atMs]))
-  const fp = `${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${waitedTodayMs}`
+  const fp = `${JSON.stringify((await $.store.get(TOWERS_KEY)) ?? [])}|${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${waitedTodayMs}`
   if (!always && fp === rt.loadedFp) return
   rt.loadedFp = fp
-  const projects = compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now)
+  // A watch-tower session watches; it is not work, so it stays off the board.
+  const towers = new Set(((await $.store.get(TOWERS_KEY)) ?? []) as string[])
+  const projects = compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now).filter(p => !towers.has(p.sessionId))
   // Colors first, so the redraw the board's update brings already has them.
   await assignColors($, [rt.myCwd, ...projects.map(p => p.cwd)])
   await updateBoard($, b => ({
