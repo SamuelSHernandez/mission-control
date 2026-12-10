@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import { finishAlert } from '../hooks/live'
 import { stuckReason } from '../hooks/health'
 import { soundOf } from '../hooks/notify'
+import { escapeCode } from '../hooks/ghostty'
 import type { AlertKind } from '../hooks/notify'
 
 // A fake machine: two other sessions (one waiting on the person, one working)
@@ -265,10 +266,10 @@ test('the status line keeps the person\'s own status line under it', async ($, o
 
 test('every open session gets its own color, even in the same folder, and an ended one frees its color', async ($, on) => {
   const m = fakeMachine(on, { surfaces: ['terminal'] })
-  m.store.set('colors:v2', { 'sess-gone': 0 })
+  m.store.set('colors:v3', { 'sess-gone': 0 })
   const ui = await startAndSync($, 'terminal')
   await ui.unmount()
-  const colors = m.store.get('colors:v2') as Record<string, number>
+  const colors = m.store.get('colors:v3') as Record<string, number>
   expect(Object.keys(colors).sort()).toEqual(['self', 'sess-a', 'sess-b'])
   expect(new Set(Object.values(colors)).size).toBe(3)
   expect(Object.values(colors)).toContain(0) // the ended session's color went to an open one
@@ -457,7 +458,7 @@ test('red team: a forged session id cannot read files outside the transcripts', 
   await ui.unmount()
 })
 
-test('red team: question text cannot break out of the macOS notification command', async ($, on) => {
+test('red team: question text cannot break out of the macOS notification command', { options: { notifyFromTerminal: false } } as any, async ($, on) => {
   const m = fakeMachine(on, {
     platform: 'macos',
     notifySent: false,
@@ -938,11 +939,73 @@ test('red team: a project name cannot break out of the tab-naming script', async
   await ui.unmount()
   const named = m.runs.filter(a => a[0] === 'osascript' && a.includes('name'))
   expect(named.length).toBeGreaterThan(0)
-  expect(named.at(-1)?.at(-1)).toBe(evil.slice(0, 60)) // the name, as an argument
+  expect(named.at(-1)?.at(-1)).toMatch(/^\S+ x" & \(do shell script/) // marker, then the name, as an argument
   for (const r of named) {
     const script = r.filter((x, i) => r[i - 1] === '-e').join('\n')
     expect(script).not.toContain('pwned') // the name rides only as an argument
   }
+})
+
+const tabNames = (m: { runs: string[][] }) => m.runs.filter(a => a[0] === 'osascript' && a.includes('name')).map(a => a.at(-1))
+const bells = (m: { runs: string[][] }) => m.runs.filter(a => a[0] === 'sh' && String(a[2]).includes('\\a') && a.includes('/dev/ttys016'))
+const toasts = (m: { runs: string[][] }) => m.runs.filter(a => a[0] === 'sh' && String(a.at(-1)).startsWith('\u001b]777;'))
+const selfReport = (state: string, projectState: string) => ({
+  id: 'self', state, atMs: NOW, since: NOW, asking: null, permission: state === 'permission' ? 'Bash' : '', reminded: false, autoProceeded: '',
+  project: { sessionId: 'self', title: 'me', project: 'iserve-mail', goal: '', phase: 1, state: projectState, next: '', since: [], touches: [], ask: null, lastActiveMs: NOW, cwd: '/home/tester', transcript: '', readFp: '' },
+})
+
+test('a tab gains a plain ⚑ when its session needs the person, and the bell rings once', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  m.store.set('self-v1:self', selfReport('working', 'working'))
+  const ui = await startAndSync($, 'terminal')
+  expect(tabNames(m).every(n => !String(n).includes('⚑'))).toBe(true) // working: no mark
+  expect(bells(m)).toEqual([])
+  m.store.set('self-v1:self', selfReport('permission', 'working'))
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'refresh' })
+  expect(String(tabNames(m).at(-1))).toMatch(/^[🔵🟢🟣🟠🟤⚪🟦🟩🟪🟧🟫⬜] ⚑ iserve-mail$/u)
+  expect(bells(m)).toHaveLength(1) // the same mark again rings nothing
+  const bell = bells(m)[0]!
+  expect(bell.at(-1)).toBe('/dev/ttys016') // the tty rides as an argument
+  await ui.unmount()
+})
+
+test('finished work wears ✓, and a mark there from the start rings nothing', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  m.store.set('self-v1:self', selfReport('idle', 'done'))
+  const ui = await startAndSync($, 'terminal')
+  expect(tabNames(m).some(n => / ✓ iserve-mail$/.test(String(n)))).toBe(true)
+  expect(bells(m)).toEqual([]) // a mark already there when the session opens rings nothing
+  await ui.unmount()
+})
+
+test('with tab marks off, the tab keeps its plain name', { options: { tabMarks: false } } as any, async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  m.store.set('self-v1:self', selfReport('permission', 'working'))
+  const ui = await startAndSync($, 'terminal')
+  expect(tabNames(m).length).toBeGreaterThan(0)
+  expect(tabNames(m).every(n => !/[⚑✓]/.test(String(n)))).toBe(true)
+  await ui.unmount()
+})
+
+test('a session\'s alert comes from its own Ghostty terminal, led by its color marker', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  const ui = await startAndSync($, 'terminal') // sess-a is waiting on a question
+  await ui.unmount()
+  const sent = toasts(m).map(a => String(a.at(-1)))
+  expect(sent.length).toBeGreaterThan(0)
+  expect(sent[0]).toMatch(/^\u001b\]777;notify;[🔵🟢🟣🟠🟤⚪🟦🟩🟪🟧🟫⬜] .+ ⚑;Needs you · /u)
+  expect(m.runs.some(a => a[0] === 'osascript' && String(a[2]).includes('display notification'))).toBe(false) // not from Script Editor
+})
+
+test('red team: alert text cannot end the terminal escape code or start another', () => {
+  const evil = 'x\u0007\u001b]0;pwned\u0007;y\u009b31m\nz'
+  const code = escapeCode(evil, evil)
+  const inner = code.slice('\u001b]777;'.length, -1)
+  expect(code.startsWith('\u001b]777;notify;')).toBe(true)
+  expect(code.endsWith('\u0007')).toBe(true)
+  expect(inner).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/) // no control character inside
+  expect(inner.split(';')).toHaveLength(3) // notify, title, body: nothing more
 })
 
 test('finished sessions move to the Done tray, off the main cards', async ($, on) => {

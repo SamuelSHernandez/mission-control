@@ -7,7 +7,7 @@ import { PHASES, readBoard, readView, rt, updateView } from './state'
 import { addTask, removeTask } from './queue'
 import { tick } from './sync'
 import { byWaiting, dayLabel, timeLabel } from './util'
-import { colorOf, labelOf, repoOf } from './identity'
+import { colorOf, labelOf, markerOf, repoOf } from './identity'
 import { stuckReason } from './health'
 import { jumpTo } from './jump'
 
@@ -103,6 +103,7 @@ export async function renderStatusLine($: Engine, e: RenderInput<'StatusLine'>, 
     const { name, repo } = labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd)
     return (
       <Text wrap="truncate-end">
+        <Text>{markerOf(rt.me)} </Text>
         <Text backgroundColor={colorOf(rt.me)} color="#111111" bold> {name} </Text>
         {repo && <Text color={colorOf(rt.me)}> {repo}</Text>}
       </Text>
@@ -516,7 +517,7 @@ function card($: Engine, ui: Ui, p: Project, width: string) {
       <Box flexDirection="column" flexGrow={1} flexShrink={1}>
         <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
         <Text size="caption">
-          <Text color={colorOf(p.sessionId)} bold>■</Text>
+          <Text>{markerOf(p.sessionId)}</Text>
           <Text dimColor> {repoOf(p.cwd) || 'home folder'}{p.sessionId === rt.me ? ' · this session' : ''}</Text>
         </Text>
         <Text size="footnote" color={STATE_THEME[p.state]} weight="medium">
@@ -542,7 +543,7 @@ function tile($: Engine, ui: Ui, p: Project) {
   const { Box, Text, Button } = ui.el
   return (
     <Box key={`tile-${p.sessionId}`} flexDirection="row" gap="xs" alignItems="center" borderStyle="round" borderColor={colorOf(p.sessionId)} paddingX={1}>
-      <Text color={STATE_THEME[p.state]}>●</Text>
+      <Text>{markerOf(p.sessionId)}</Text>
       <Button key={`open-${p.sessionId}`} label={p.project} plain onPress={() => setView($, { open: p.sessionId })} />
     </Box>
   )
@@ -610,7 +611,7 @@ function projectsView($: Engine, ui: Ui, cols: number) {
           <Box flexDirection="row" flexWrap="wrap" gap="sm">
             {done.map(p => (
               <Box key={`done-${p.sessionId}`} flexDirection="row" gap="xs" alignItems="center">
-                <Text color={colorOf(p.sessionId)} bold>■</Text>
+                <Text>{markerOf(p.sessionId)}</Text>
                 <Button key={`open-${p.sessionId}`} plain label={p.project} onPress={() => setView($, { open: p.sessionId })} />
                 <Button key={`go-${p.sessionId}`} plain dimColor label="Go to" onPress={() => goTo($, p)} />
               </Box>

@@ -150,7 +150,8 @@ Each session reports on itself the moment its state changes, into local storage 
 | `hooks/notify.ts` | System notifications, with a sound for each kind of alert |
 | `hooks/identity.ts` | Each session's name and color |
 | `hooks/health.ts` | When a session looks stuck |
-| `hooks/jump.ts` | Go to a session's Ghostty terminal, and name its tab |
+| `hooks/jump.ts` | Go to a session's Ghostty terminal, and name and mark its tab |
+| `hooks/ghostty.ts` | Find a session's Ghostty terminal by its tty, ring its bell, and raise alerts from it |
 | `hooks/ui.tsx`, `hooks/look.ts` | The line above the prompt, the board, the charts |
 | `hooks/state.ts`, `hooks/util.ts` | Settings, shared keys, small helpers |
 
@@ -159,7 +160,7 @@ Each session reports on itself the moment its state changes, into local storage 
 ## Limits
 
 - It reads Claude Code's own session files, which aren't a published interface. If a future Claude Code version changes them, the board shows nothing rather than something wrong, until the plugin is updated.
-- Go to and tab names work in Ghostty (1.4 or later, on macOS). In other terminals a session is still told apart by its color and name under the prompt, but Go to can't bring its tab forward. The first Go to asks macOS to let Claude Code control Ghostty.
+- Go to and tab names work in Ghostty (1.4 or later, on macOS). In other terminals a session is still told apart by its color and name under the prompt, but Go to can't bring its tab forward. The first Go to asks macOS to let Claude Code control Ghostty. A tab's name starts with ⚑ when its session needs you and ✓ when its work is finished; the `tabMarks` setting turns this off. A session's alerts come from its own terminal, so clicking one opens that tab (`notifyFromTerminal` turns this off).
 - The cost on a card is Claude Code's own estimate; your bill is the final word.
 
 ## Contributing

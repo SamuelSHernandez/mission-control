@@ -47,9 +47,9 @@ export const register: Register = (on, options) => {
         rt.towerUntilWork = false
         rt.isTower = false
         await forgetTower($, rt.me)
-        void nameMyTab($).catch(ignore)
       }
       await report($, { state: 'working', asking: null, permission: '' })
+      void nameMyTab($).catch(ignore) // working: no mark
     }
     else if (!rt.agents.has(e.agentId)) {
       rt.agents.add(e.agentId)
@@ -63,20 +63,27 @@ export const register: Register = (on, options) => {
       rt.agents.clear() // a main turn's end leaves no subagent of it running
       await report($, { state: 'idle', asking: null, permission: '', agents: 0 })
       if (!rt.isTower) void measureSelf($).catch(ignore)
-      void summarizeSelf($).then(() => loadFromStore($, true)).then(() => selfCheck($)).catch(ignore)
+      void summarizeSelf($).then(() => loadFromStore($, true)).then(() => selfCheck($)).then(() => nameMyTab($)).catch(ignore)
     } else if (rt.agents.delete(e.agentId)) await report($, { agents: rt.agents.size })
     return r
   })
   on('tool.call', async ($, e, next) => {
     if (e.agentId) return next(e)
     const asking = e.tool === 'AskUserQuestion' ? askFromQuestionTool(e) : null
-    if (asking) await report($, { state: 'asking', asking })
+    if (asking) {
+      await report($, { state: 'asking', asking })
+      void nameMyTab($).catch(ignore)
+    }
     const r = await next(e) // a question resolves once answered; any tool once approved and run
-    if (asking || (await readSelf($, rt.me))?.state === 'permission') await report($, { state: 'working', asking: null, permission: '' })
+    if (asking || (await readSelf($, rt.me))?.state === 'permission') {
+      await report($, { state: 'working', asking: null, permission: '' })
+      void nameMyTab($).catch(ignore)
+    }
     return r
   })
   on('classic.PermissionRequest', async ($, e, next) => {
     await report($, { state: 'permission', permission: String(e.tool_name ?? 'a tool') })
+    void nameMyTab($).catch(ignore)
     return next(e)
   })
   on('session.end', async ($, e, next) => {
