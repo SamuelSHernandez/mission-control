@@ -1,7 +1,7 @@
 import type { EngineInterface as Engine } from 'claude-code'
 import type { Conflict, Decision, Project } from '../types'
 import { listSessions, readTranscript } from './sessions'
-import { PINS_KEY, TOWERS_KEY, ANSWERED_KEY, BOARD_KEY, WAITED_PREFIX, CACHE_KEY, CLAIM_SETTLE_MS, CONFLICT_CHECK_EVERY_MS, DECISIONS_KEY, LEADER_KEY, LEASE_MS, META_KEY, REFRESH_KEY, RESOLVED_KEY, RESUMMARIZE_AFTER_MS, SYNC_EVERY_MS, rt, updateBoard } from './state'
+import { ACCOUNT_KEY, PINS_KEY, TOWERS_KEY, ANSWERED_KEY, BOARD_KEY, OLD_WAIT_PREFIXES, CACHE_KEY, CLAIM_SETTLE_MS, CONFLICT_CHECK_EVERY_MS, DECISIONS_KEY, LEADER_KEY, LEASE_MS, META_KEY, REFRESH_KEY, RESOLVED_KEY, RESUMMARIZE_AFTER_MS, SYNC_EVERY_MS, rt, updateBoard } from './state'
 import type { Answered, CacheEntry, Lease, Resolved, StoredBoard } from './state'
 import { forgetSelf, projectFrom, readAllSelf, selfCheck } from './live'
 import type { SelfReport } from './live'
@@ -11,7 +11,8 @@ import { readAllQueues } from './queue'
 import { detectConflicts, extract } from './summarize'
 import { assignColors } from './identity'
 import { nameMyTab } from './jump'
-import { dayKey, dedupeDecisions, hash, overlap, toDecisions, wasAnswered, words } from './util'
+import { closingIds } from './close'
+import { dedupeDecisions, hash, overlap, toAccount, toDecisions, wasAnswered, words } from './util'
 
 export async function getBoard($: Engine): Promise<StoredBoard> {
   return ((await $.store.get(BOARD_KEY)) ?? { projects: [], conflicts: [], syncedMs: null, error: null }) as StoredBoard
@@ -48,6 +49,7 @@ export async function sync($: Engine): Promise<void> {
   try {
     const now = rt.lastSyncStartMs
     const sessions = await listSessions($)
+    await forgetWaitLogs($)
     // Sessions that report on themselves need no reading; ones that ended are forgotten.
     const selves = await readAllSelf($)
     const live = new Set(sessions.map(s => s.id))
@@ -183,18 +185,17 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
   const answered = ((await $.store.get(ANSWERED_KEY)) ?? {}) as Answered
   const now = await $.clock.now()
   const decisions = toDecisions(await $.store.get(DECISIONS_KEY))
-  // Finished waits today, from every session's own tally.
-  const today = `${WAITED_PREFIX}${dayKey(now)}:`
-  let waitedTodayMs = 0
-  for (const k of (await $.store.keys()).filter(k => k.startsWith(today))) waitedTodayMs += Number((await $.store.get(k)) ?? 0)
+  const account = toAccount(await $.store.get(ACCOUNT_KEY))
   const idleSince = Object.fromEntries(selves.filter(r => r.state !== 'working').map(r => [r.id, r.since ?? r.atMs]))
   const pins = ((await $.store.get(PINS_KEY)) ?? []) as string[]
-  const fp = `${JSON.stringify((await $.store.get(TOWERS_KEY)) ?? [])}|${pins.join(',')}|${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${waitedTodayMs}`
+  // A session the person closed leaves the board at once, not when it has exited.
+  const closing = await closingIds($, now)
+  const fp = `${JSON.stringify((await $.store.get(TOWERS_KEY)) ?? [])}|${pins.join(',')}|${stored.syncedMs ?? 0}|${stored.error ?? ''}|${hash(JSON.stringify(stored.projects) + JSON.stringify(stored.conflicts) + JSON.stringify(selves) + JSON.stringify(queues) + JSON.stringify(answered))}|${decisions.length}|${decisions.at(-1)?.id ?? ''}|${JSON.stringify(account)}|${[...closing].join(',')}`
   if (!always && fp === rt.loadedFp) return
   rt.loadedFp = fp
   // A watch-tower session watches; it is not work, so it stays off the board.
   const towers = new Set(((await $.store.get(TOWERS_KEY)) ?? []) as string[])
-  const projects = compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now).filter(p => !towers.has(p.sessionId))
+  const projects = compose(Array.isArray(stored.projects) ? stored.projects : [], selves, answered, now).filter(p => !towers.has(p.sessionId) && !closing.has(p.sessionId))
   // Colors first, so the redraw the board's update brings already has them.
   const open = [rt.me, ...projects.map(p => p.sessionId)]
   await assignColors($, open, open)
@@ -207,11 +208,11 @@ export async function loadFromStore($: Engine, always = false): Promise<void> {
     error: stored.error ?? null,
     queues,
     idleSince,
-    waitedTodayMs,
     activity: Object.fromEntries(
       selves.map(r => [r.id, { agents: r.agents ?? 0, worktrees: r.worktrees ?? 0, costUsd: r.costUsd ?? 0, workingSinceMs: r.state === 'working' ? (r.since ?? r.atMs) : null }]),
     ),
     pins: pins.filter(id => projects.some(p => p.sessionId === id)),
+    account,
   }))
 }
 
@@ -226,4 +227,10 @@ export async function notifyNew($: Engine, prior: StoredBoard, projects: Project
     ...conflicts.filter(c => !wasConflict.has(c.id)).map(c => ({ title: 'Conflict between sessions', body: c.q, about: undefined })),
   ]
   for (const n of fresh.slice(0, 3)) await notify($, n.title, n.body, 'needs', n.about)
+}
+
+// Earlier versions logged how long sessions waited on the person; the board
+// no longer shows it, so the leader clears what's left.
+export async function forgetWaitLogs($: Engine): Promise<void> {
+  for (const k of await $.store.keys()) if (OLD_WAIT_PREFIXES.some(p => k.startsWith(p))) await $.store.delete(k)
 }

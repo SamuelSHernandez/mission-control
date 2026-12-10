@@ -7,7 +7,8 @@ import { listSessions } from './sessions'
 
 // Finds the Ghostty terminal on argv's tty and runs one act on it:
 // "focus" selects its tab and brings its window forward; "name" sets its
-// tab's title (argv's third item; empty clears it); "find" only says it's there.
+// tab's title (argv's third item; empty clears it); "close" closes it;
+// "find" only says it's there.
 const SCRIPT = [
   'on run argv',
   '  set want to item 1 of argv',
@@ -23,7 +24,9 @@ const SCRIPT = [
   '              activate window w',
   '              focus term',
   '              activate',
-  '            else',
+  '            else if act is "close" then',
+  '              close term',
+  '            else if act is "name" then',
   '              set name override of t to (item 3 of argv)',
   '            end if',
   '            return "ok"',

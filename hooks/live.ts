@@ -6,13 +6,15 @@ import type { EngineInterface as Engine } from 'claude-code'
 import type { Ask, Project } from '../types'
 import { listSessions, readTranscript } from './sessions'
 import type { SessionRow } from './sessions'
-import { ANSWERED_KEY, DECISIONS_KEY, MAX_WAIT_COUNTED_MS, SELF_PREFIX, SELF_SUMMARY_MIN_MS, WAITED_PREFIX, rt } from './state'
+import { ACCOUNT_KEY, ANSWERED_KEY, DECISIONS_KEY, SELF_PREFIX, SELF_SUMMARY_MIN_MS, rt } from './state'
 import { takeNext } from './queue'
+import { honorClose } from './close'
 import { autoProceedMessage } from './messages'
 import { extract } from './summarize'
 import { notify } from './notify'
 import type { AlertKind } from './notify'
-import { cut, dayKey, dedupeDecisions, hash, oneLine, overlap, str, toDecisions, wasAnswered, words } from './util'
+import { cut, dedupeDecisions, hash, oneLine, overlap, str, toDecisions, toLimits, wasAnswered, words } from './util'
+import type { Account } from '../types'
 import type { Answered } from './state'
 
 export type SelfState = 'working' | 'idle' | 'asking' | 'permission'
@@ -79,14 +81,6 @@ export async function report($: Engine, patch: Partial<SelfReport>): Promise<voi
     next.reminded = false
   }
   await $.store.set(keyOf(rt.me), next)
-  // The time it sat waiting counts once it moves again; an overnight pause doesn't.
-  if (prior && prior.state !== 'working' && next.state === 'working') {
-    const waited = now - (prior.since ?? prior.atMs)
-    if (waited > 0 && waited <= MAX_WAIT_COUNTED_MS) {
-      const key = `${WAITED_PREFIX}${dayKey(prior.since ?? prior.atMs)}:${rt.me}`
-      await $.store.set(key, Number((await $.store.get(key)) ?? 0) + waited)
-    }
-  }
   const becameWaiting = (next.state === 'asking' || next.state === 'permission') && prior?.state !== next.state
   if (becameWaiting) {
     const name = next.project?.project ?? 'A session'
@@ -211,6 +205,15 @@ export async function measureSelf($: Engine): Promise<void> {
   await report($, { worktrees, costUsd: Math.round(costUsd * 100) / 100 })
 }
 
+// The account's usage limits are the same in every session, so whichever
+// session heard them last writes them for all. Off a subscription there are
+// none, and nothing is written.
+export async function recordLimits($: Engine, limits: unknown): Promise<void> {
+  const clean = toLimits(limits)
+  if (!clean.length) return
+  await $.store.set(ACCOUNT_KEY, { limits: clean, atMs: await $.clock.now() } satisfies Account)
+}
+
 // The board's view of a session that reports on itself.
 export function projectFrom(r: SelfReport, fallback: Project | undefined): Project {
   const base: Project = r.project ??
@@ -246,6 +249,7 @@ export async function selfCheck($: Engine): Promise<void> {
   if (!rt.me || summarizing || checking) return
   checking = true
   try {
+    await honorClose($)
     await checkSelf($)
   } finally {
     checking = false

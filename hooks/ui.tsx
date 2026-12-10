@@ -1,11 +1,12 @@
 // The two drawings: the line above the prompt, and the board pane.
 import type { EngineInterface as Engine, RenderElement, RenderInput, ThemeKey } from 'claude-code'
-import type { Ask, Board, Conflict, Decision, Project, View } from '../types'
+import type { Ask, Board, Conflict, Decision, Limit, Project, View } from '../types'
 import { answerConflict, answerProject, markSeen, openBoard, send, togglePin } from './actions'
 import { ORDER, STATE_LABEL, STATE_THEME, decisionsChartSvg, ringSvg } from './look'
 import { PHASES, readBoard, readView, rt, updateView } from './state'
 import { addTask, removeTask } from './queue'
-import { tick } from './sync'
+import { loadFromStore, tick } from './sync'
+import { requestClose } from './close'
 import { byWaiting, dayLabel, timeLabel } from './util'
 import { colorOf, labelOf, markerOf, repoOf } from './identity'
 import { stuckReason } from './health'
@@ -159,6 +160,7 @@ function header($: Engine, ui: Ui) {
   const { Box, Text, Button } = ui.el
   const { b, v } = ui
   return (
+    <Box flexDirection="column" gap="xs">
     <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap="sm">
       <Box flexDirection="row" gap="xs">
         <Button key="tab-decide" label={`To decide (${ui.queue.length})`} variant={v.tab === 'decide' && !v.open ? 'primary' : 'secondary'} onPress={() => setView($, { tab: 'decide', open: null })} />
@@ -166,18 +168,72 @@ function header($: Engine, ui: Ui) {
         <Button key="tab-decided" label={`Decided (${b.decisions.length})`} variant={v.tab === 'decided' ? 'primary' : 'secondary'} onPress={() => setView($, { tab: 'decided', open: null })} />
       </Box>
       <Box flexDirection="row" gap="sm" alignItems="center">
-        <Text dimColor size="caption">{waitedLabel(ui)}{b.syncing ? ' · updating…' : ''}</Text>
+        {b.syncing && <Text dimColor size="caption">updating…</Text>}
         <Button key="refresh" label="Refresh" dimColor onPress={() => tick($, true)} />
       </Box>
+    </Box>
+    {usageStrip(ui)}
     </Box>
   )
 }
 
-// The day's total of sessions waiting on the person, finished waits plus the ones still going.
-function waitedLabel(ui: Ui): string {
-  const ongoing = ui.queue.reduce((t, it) => t + (it.waitMs !== null ? Math.max(0, ui.now - it.waitMs) : 0), 0)
-  const total = ui.b.waitedTodayMs + ongoing
-  return total < 60_000 ? 'No waiting today' : `Sessions waited ${minutes(total)} on you today`
+// The account's usage: a bar for each limit (the 5-hour and weekly windows on
+// a subscription), when it resets, and what the open sessions cost so far.
+const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour limit', seven_day: 'Weekly limit', spend_limit: 'Spend limit' }
+const limitName = (kind: string) => LIMIT_NAME[kind] ?? `${kind.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())} limit`
+const BAR_CELLS = 20
+
+function resetLabel(l: Limit, now: number): string {
+  if (l.resetsMs === undefined) return ''
+  const left = l.resetsMs - now
+  if (left <= 0) return 'reset since, new reading after the next reply'
+  if (left < 24 * 3_600_000) return `resets in ${minutes(left)}`
+  try {
+    return `resets ${new Date(l.resetsMs).toLocaleDateString(undefined, { weekday: 'short' })} ${timeLabel(l.resetsMs)}`
+  } catch {
+    return `resets ${new Date(l.resetsMs).toISOString().slice(0, 10)}`
+  }
+}
+
+// A subscription (it reports 5-hour or weekly limits) isn't billed per use, so
+// a dollar figure there means nothing; on a pay-per-use key it is the bill.
+const isSubscription = (b: Board) => b.account.limits.some(l => l.kind === 'five_hour' || l.kind === 'seven_day')
+
+export function sessionsCostUsd(b: Board): number {
+  if (isSubscription(b)) return 0
+  return b.projects.reduce((t, p) => t + (b.activity[p.sessionId]?.costUsd ?? 0), 0)
+}
+
+function usageStrip(ui: Ui) {
+  const { Box, Text } = ui.el
+  const { limits, atMs } = ui.b.account
+  const cost = sessionsCostUsd(ui.b)
+  if (!limits.length && cost < 0.01) return null
+  const stale = atMs !== null && ui.now - atMs > 30 * 60_000 ? ` · as of ${timeLabel(atMs)}` : ''
+  return (
+    <Box key="usage" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+      <Text dimColor size="caption" weight="semibold">ACCOUNT USAGE{stale}</Text>
+      {limits.map(l => {
+        const reset = l.resetsMs !== undefined && l.resetsMs <= ui.now
+        const filled = reset ? 0 : Math.min(BAR_CELLS, Math.round((l.percentUsed / 100) * BAR_CELLS))
+        const tone = reset ? undefined : l.percentUsed >= 90 ? 'error' : l.percentUsed >= 75 ? 'warning' : 'claude'
+        return (
+          <Text key={`limit-${l.kind}`} wrap="truncate-end">
+            <Text>{limitName(l.kind).padEnd(14)}</Text>
+            <Text color={tone}>{'█'.repeat(filled)}</Text>
+            <Text dimColor>{'░'.repeat(BAR_CELLS - filled)}</Text>
+            <Text bold> {reset ? '—' : `${Math.round(l.percentUsed)}%`}</Text>
+            <Text dimColor>  {resetLabel(l, ui.now)}</Text>
+          </Text>
+        )
+      })}
+      {cost >= 0.01 && (
+        <Text dimColor size="caption">
+          ~${cost.toFixed(2)} across {ui.b.projects.length} open session{ui.b.projects.length === 1 ? '' : 's'} so far (an estimate; your bill is the final word)
+        </Text>
+      )}
+    </Box>
+  )
 }
 
 function ring(ui: Ui, p: Project, size: number) {
@@ -352,6 +408,9 @@ function glance(ui: Ui) {
     <Box flexDirection="column" gap="xs" padding={1}>
       <Text weight="semibold" color={n ? 'warning' : 'success'}>{n ? `${n} waiting on you` : 'Nothing needs you'}</Text>
       {ui.queue[0] && <Text dimColor wrap="end" maxLines={2}>{askOf(ui.queue[0]).q}</Text>}
+      {ui.b.account.limits.length > 0 && (
+        <Text dimColor size="caption">{ui.b.account.limits.map(l => `${limitName(l.kind)} ${Math.round(l.percentUsed)}%`).join(' · ')}</Text>
+      )}
     </Box>
   )
 }
@@ -372,7 +431,20 @@ function detail($: Engine, ui: Ui, p: Project) {
           <Text dimColor size="caption">{repoOf(p.cwd) || 'home folder'} · {p.title}</Text>
           {activityLine(ui.b, p) && <Text color="claude" size="caption">⑂ {activityLine(ui.b, p)}</Text>}
         </Box>
-        <Button key={`go-d-${p.sessionId}`} label="Go to its terminal" onPress={() => goTo($, p)} />
+        <Box flexDirection="column" gap="xs">
+          <Button key={`go-d-${p.sessionId}`} label="Go to its terminal" onPress={() => goTo($, p)} />
+          {p.state === 'done' ? (
+            <Button key={`close-d-${p.sessionId}`} label="Close it" onPress={() => closeSession($, p)} />
+          ) : ui.v.confirmClose === p.sessionId ? (
+            <Box flexDirection="row" gap="xs" alignItems="center">
+              <Text color="warning" size="caption">{p.state === 'working' ? "It's still working. Close anyway?" : 'It isn\'t finished. Close anyway?'}</Text>
+              <Button key={`close-yes-${p.sessionId}`} label="Close" onPress={() => closeSession($, p)} />
+              <Button key={`close-no-${p.sessionId}`} plain dimColor label="Cancel" onPress={() => setView($, { confirmClose: null })} />
+            </Box>
+          ) : (
+            <Button key={`close-d-${p.sessionId}`} dimColor label="Close session" onPress={() => setView($, { confirmClose: p.sessionId })} />
+          )}
+        </Box>
       </Box>
       {stuckReason(p, ui.b.activity[p.sessionId], ui.now) && (
         <Text color="error" weight="semibold"><Text backgroundColor="error" color="inverseText" bold> LOOKS STUCK </Text> {stuckReason(p, ui.b.activity[p.sessionId], ui.now)}</Text>
@@ -492,9 +564,16 @@ function activityLine(b: Board, p: Project): string {
   const parts = [
     a.agents ? `${a.agents} agent${a.agents === 1 ? '' : 's'}` : '',
     a.worktrees ? `${a.worktrees} worktree${a.worktrees === 1 ? '' : 's'}` : '',
-    a.costUsd >= 0.01 ? `~$${a.costUsd.toFixed(2)} so far` : '',
+    a.costUsd >= 0.01 && !isSubscription(b) ? `~$${a.costUsd.toFixed(2)} so far` : '',
   ].filter(Boolean)
   return parts.join(' · ')
+}
+
+// Closes a session the person pressed Close on; the board drops it at once.
+async function closeSession($: Engine, p: Project): Promise<void> {
+  await requestClose($, p.sessionId, p.project)
+  await setView($, { confirmClose: null, open: null })
+  await loadFromStore($, true)
 }
 
 async function goTo($: Engine, p: Project): Promise<void> {
@@ -607,13 +686,17 @@ function projectsView($: Engine, ui: Ui, cols: number) {
       )}
       {done.length > 0 && (
         <Box key="done-tray" flexDirection="column" gap="xs" borderStyle="round" borderColor="success" paddingX={1}>
-          <Text size="caption" weight="semibold"><Text backgroundColor="success" color="inverseText" bold> DONE · CLOSE THESE </Text><Text dimColor>  {done.length} finished</Text></Text>
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+            <Text size="caption" weight="semibold"><Text backgroundColor="success" color="inverseText" bold> DONE · {done.length === 1 ? 'CLOSE THIS' : 'CLOSE THESE'} </Text><Text dimColor>  {done.length} finished</Text></Text>
+            {done.length > 1 && <Button key="close-all-done" label={`Close all ${done.length}`} onPress={async () => { for (const p of done) await closeSession($, p) }} />}
+          </Box>
           <Box flexDirection="row" flexWrap="wrap" gap="sm">
             {done.map(p => (
               <Box key={`done-${p.sessionId}`} flexDirection="row" gap="xs" alignItems="center">
                 <Text>{markerOf(p.sessionId)}</Text>
                 <Button key={`open-${p.sessionId}`} plain label={p.project} onPress={() => setView($, { open: p.sessionId })} />
                 <Button key={`go-${p.sessionId}`} plain dimColor label="Go to" onPress={() => goTo($, p)} />
+                <Button key={`close-${p.sessionId}`} plain label="Close" onPress={() => closeSession($, p)} />
               </Box>
             ))}
           </Box>

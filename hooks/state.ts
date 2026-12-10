@@ -48,10 +48,10 @@ export const readSettings = (o: PluginOptions): Settings => ({
 })
 const minutes = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 24 * 60) : fallback)
 
-export const EMPTY_BOARD: Board = { projects: [], conflicts: [], decisions: [], syncedMs: null, syncing: false, error: null, queues: {}, idleSince: {}, waitedTodayMs: 0, activity: {}, pins: [] }
-const board = atom({ plugin: 'mission-control', key: 'board' } as const, EMPTY_BOARD, { shape: 'board-4' })
-const view = atom({ plugin: 'mission-control', key: 'view' } as const, { tab: 'decide', open: null, query: '', expanded: null } as View, {
-  shape: 'view-3',
+export const EMPTY_BOARD: Board = { projects: [], conflicts: [], decisions: [], syncedMs: null, syncing: false, error: null, queues: {}, idleSince: {}, activity: {}, pins: [], account: { limits: [], atMs: null } }
+const board = atom({ plugin: 'mission-control', key: 'board' } as const, EMPTY_BOARD, { shape: 'board-7' })
+const view = atom({ plugin: 'mission-control', key: 'view' } as const, { tab: 'decide', open: null, query: '', expanded: null, confirmClose: null } as View, {
+  shape: 'view-4',
 })
 
 // Everything below is shared by every session that loads the mod, in $.store.
@@ -72,11 +72,13 @@ export const REFRESH_KEY = 'refresh-request-v1'
 export const ANSWERED_KEY = 'answered-v1'
 export const META_KEY = 'meta-v1' // when conflicts were last checked, and on what
 export const TRANSCRIPTS_KEY = 'transcript-paths-v1'
+export const ACCOUNT_KEY = 'account-v1' // the account's usage limits, the newest reading any session heard
 
 export const SELF_PREFIX = 'self-v1:' // + session id: what a session reports about itself
 export const QUEUE_PREFIX = 'queue-v1:' // + session id: tasks to start when it finishes
-export const WAITED_PREFIX = 'waited-v1:' // + day + ':' + session id: ms it waited on the person that day
-export const MAX_WAIT_COUNTED_MS = 4 * 60 * 60_000 // a longer wait was the person stepping away, not a delay
+export const CLOSE_PREFIX = 'close-v1:' // + session id: the person asked this session to close, from the board
+export const CLOSE_WAIT_MS = 20_000 // how long the board waits for a session to exit before saying it didn't
+export const OLD_WAIT_PREFIXES = ['waited-v1:', 'waits-v1:'] // logs of time spent waiting on the person, no longer kept; removed on sight
 export const TICK_MS = 15_000 // claim the lease, refresh sessions that don't report themselves
 export const ANSWER_HOLD_MS = 30 * 60_000 // after an answer, the same question stays off the board this long
 export const READ_MS = 3_000 // read every session's own report
@@ -101,6 +103,7 @@ export const rt = {
   towerUntilWork: false, // it became the tower by opening /mc first; its first prompt puts it back on the board
   agents: new Set<string>(), // subagents running in this session now
   tabName: '', // what this session last named its terminal tab
+  closing: false, // the board asked this session to close, and it ran /exit
   tabMark: '', // the status mark at the front of that name, '' for none
   seen: null as { atMs: number; states: Record<string, string>; stuck: string[] } | null, // the board as the person last saw it
 }

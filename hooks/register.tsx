@@ -1,8 +1,8 @@
 import type { Register } from 'claude-code'
 import { becomeTower, forgetTower, hasOwnWork, openBoard } from './actions'
 import { DECISION_FORMAT, contextBlock } from './context'
-import { TOWERS_KEY, PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
-import { askFromQuestionTool, forgetSelf, measureSelf, readSelf, report, selfCheck, summarizeSelf } from './live'
+import { CLOSE_PREFIX, TOWERS_KEY, PANE, READ_MS, TICK_MS, TITLE, readBoard, readSettings, rt } from './state'
+import { askFromQuestionTool, forgetSelf, measureSelf, readSelf, recordLimits, report, selfCheck, summarizeSelf } from './live'
 import { forgetQueue } from './queue'
 import { loadFromStore, tick } from './sync'
 import { renderBand, renderPane, renderStatusLine } from './ui'
@@ -81,6 +81,12 @@ export const register: Register = (on, options) => {
     }
     return r
   })
+  // The account's usage limits, pushed when one moves a whole point. Every
+  // session hears them, the watch tower too, so the board has the newest.
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('rateLimits')) await recordLimits($, e.rateLimits).catch(ignore)
+    return next(e)
+  })
   on('classic.PermissionRequest', async ($, e, next) => {
     await report($, { state: 'permission', permission: String(e.tool_name ?? 'a tool') })
     void nameMyTab($).catch(ignore)
@@ -90,6 +96,7 @@ export const register: Register = (on, options) => {
     await forgetSelf($, rt.me)
     await forgetQueue($, rt.me)
     await forgetTower($, rt.me)
+    await $.store.delete(`${CLOSE_PREFIX}${rt.me}`)
     return next(e)
   })
 

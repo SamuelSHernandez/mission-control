@@ -72,13 +72,23 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   on('session.id', () => ({ value: 'self' }))
   on('session.info', () => ({ value: { transcriptPath: `${ROOT}/projects/-home-tester/self.jsonl`, configRoot: ROOT, platform: opts.platform ?? 'linux' } }))
   on('session.cwd', () => ({ value: opts.cwd ?? '/home/tester' }))
-  on('clock.sleep', () => ({ value: undefined }))
+  const hooks = { onSleep: null as null | (() => void) }
+  on('clock.sleep', () => {
+    hooks.onSleep?.()
+    return { value: undefined }
+  })
+  const commands: string[] = []
+  on('command.run', (_: any, e: any) => {
+    commands.push(String(e.command))
+    return { value: { text: '' } }
+  })
   on('ui.notify', (_: any, e: any) => {
     notified.push(String(e.text ?? e.message ?? JSON.stringify(e)))
     return { value: opts.notifySent === false ? { isSent: false, reason: 'no-surface' } : { isSent: true, channel: 'terminal' } }
   })
   on('session.surfaces', () => ({ value: opts.surfaces ?? ['desktop'] }))
   on('clock.now', () => ({ value: NOW }))
+  on('session.measure', (_: any, e: any) => ({ changed: e.changed }))
   on('clock.every', () => ({ value: undefined }))
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -157,7 +167,7 @@ export function fakeMachine(on: any, opts: Opts = {}) {
   })
   on('classic.PermissionRequest', () => ({}))
   on('session.end', () => ({}))
-  return { store, sent, models, notified, mtime, reads, runs, submitted, prompts, toasts, played }
+  return { store, sent, models, notified, mtime, reads, runs, submitted, prompts, toasts, played, hooks, commands }
 }
 
 export const pane = (surface: 'desktop' | 'terminal' | 'vscode', bodyColumns = 120) =>
@@ -653,16 +663,18 @@ test('a choice that cannot be undone goes to the front of the queue', async ($, 
   await ui.unmount()
 })
 
-test('time spent waiting is counted once the session moves again, and shown', async ($, on) => {
+test('the board no longer measures waiting, and clears the old wait logs', async ($, on) => {
   const m = fakeMachine(on)
+  m.store.set(`waited-v1:${DAY(NOW)}:x`, 29 * 3_600_000)
+  m.store.set(`waits-v1:${DAY(NOW)}:x`, [[NOW - 60_000, NOW]])
   await $.session.start({ cwd: '/home/tester', surface: 'desktop', isInteractive: true } as any)
-  // It waited 10 minutes on a permission prompt; approving it runs the tool and it moves again.
+  // A permission prompt that gets approved logs nothing.
   m.store.set('self-v1:self', { ...selfIdle(10, null), state: 'permission', permission: 'Bash' })
   await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
-  expect(m.store.get(`waited-v1:${DAY(NOW - 10 * 60_000)}:self`)).toBe(10 * 60_000)
   const ui = await $.ui.mount(pane('desktop'))
   await ui.press({ key: 'refresh' })
-  expect((await ui.find({ type: 'Text', text: /Sessions waited (4\d|1\d)m on you today/ }))).toBeDefined()
+  expect([...m.store.keys()].some(k => k.startsWith('waited-v1:') || k.startsWith('waits-v1:'))).toBe(false)
+  expect(await ui.find({ type: 'Text', text: /waited/i })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1063,3 +1075,149 @@ test('a summary that sees a loop marks the session stuck on its card', async ($,
   expect(await ui.find({ type: 'Text', text: /Looks stuck: Same build error three times/ })).toBeDefined()
   await ui.unmount()
 })
+
+// The engine's push of usage figures; rateLimits loose so a test can send junk.
+const measure = ($: any, rateLimits: unknown[]) => $.session.measure({ context: { window: 200_000 }, changed: ['rateLimits'], rateLimits })
+
+test('on a subscription the board shows the usage limits any session heard, and no dollar cost anywhere', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  m.store.set('self-v1:sess-b', { id: 'sess-b', state: 'working', atMs: NOW, since: NOW, project: null, asking: null, permission: '', reminded: false, autoProceeded: '', costUsd: 4.2 })
+  m.store.set('self-v1:sess-a', { id: 'sess-a', state: 'idle', atMs: NOW, since: NOW, project: null, asking: null, permission: '', reminded: false, autoProceeded: '', costUsd: 1.3 })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  await measure($, [
+    { kind: 'five_hour', percentUsed: 62.4, resetsAt: new Date(NOW + 130 * 60_000).toISOString() },
+    { kind: 'seven_day', percentUsed: 91, resetsAt: new Date(NOW + 3 * 86_400_000).toISOString() },
+  ])
+  expect((m.store.get('account-v1') as any).limits).toEqual([
+    { kind: 'five_hour', percentUsed: 62.4, resetsMs: NOW + 130 * 60_000 },
+    { kind: 'seven_day', percentUsed: 91, resetsMs: NOW + 3 * 86_400_000 },
+  ])
+  const ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'refresh' })
+  const strip = (await ui.find({ key: 'usage' }))?.text ?? ''
+  expect(strip).toContain('5-hour limit  ████████████░░░░░░░░ 62%  resets in 2h 10m')
+  expect(strip).toContain('Weekly limit  ██████████████████░░ 91%')
+  expect(strip).not.toContain('$') // a subscription isn't billed per use
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ type: 'Text', text: /\$4\.20/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('on a pay-per-use key (no usage limits) the board shows what the open sessions cost', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  m.store.set('self-v1:sess-b', { id: 'sess-b', state: 'working', atMs: NOW, since: NOW, project: null, asking: null, permission: '', reminded: false, autoProceeded: '', costUsd: 4.2 })
+  m.store.set('self-v1:sess-a', { id: 'sess-a', state: 'idle', atMs: NOW, since: NOW, project: null, asking: null, permission: '', reminded: false, autoProceeded: '', costUsd: 1.3 })
+  const ui = await startAndSync($, 'terminal')
+  expect((await ui.find({ key: 'usage' }))?.text ?? '').toContain('~$5.50 across 3 open sessions so far') // the test's own session is on the board too
+  await ui.unmount()
+})
+
+test('account usage: junk readings are dropped, an empty reading keeps the last one, and no reading shows no strip', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  await $.session.start({ cwd: '/home/tester', surface: 'terminal', isInteractive: true })
+  let ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ key: 'usage' })).toBeUndefined()
+  await ui.unmount()
+  await measure($, [{ kind: 'five_hour', percentUsed: 40 }])
+  await measure($, []) // off a subscription: nothing to record, the last reading stays
+  expect((m.store.get('account-v1') as any).limits).toEqual([{ kind: 'five_hour', percentUsed: 40 }])
+  await measure($, [{ kind: '<script>five_hour', percentUsed: 'lots' }, { kind: 'seven_day', percentUsed: 1e9, resetsAt: 'not a date' }])
+  expect((m.store.get('account-v1') as any).limits).toEqual([{ kind: 'seven_day', percentUsed: 999 }])
+  ui = await $.ui.mount(pane('terminal'))
+  await ui.press({ key: 'refresh' })
+  expect((await ui.find({ key: 'usage' }))?.text ?? '').toContain('Weekly limit  ████████████████████ 999%')
+  await ui.unmount()
+})
+
+// The test runner's timer, to let a press's background work finish; hooks modules have none.
+declare function setTimeout(fn: (v?: unknown) => void, ms: number): unknown
+const settle = () => new Promise(r => setTimeout(r, 50))
+
+// Two finished sessions, so the Done tray holds both.
+const twoDone = () => ({
+  extracted: { ...EXTRACTED, site: { ...(EXTRACTED.site as object), state: 'done', next: 'Nothing left' }, 'shop-api': { ...(EXTRACTED['shop-api'] as object), state: 'done', ask: null } },
+  registry: { ...REGISTRY, '102.json': { ...(REGISTRY['102.json'] as object), status: 'idle' } } as Record<string, object>,
+})
+
+test('the Done tray says "close this" for one session and "close these" for more', async ($, on) => {
+  const extracted = { ...EXTRACTED, site: { ...(EXTRACTED.site as object), state: 'done', next: 'Nothing left' } }
+  const registry = { ...REGISTRY, '102.json': { ...(REGISTRY['102.json'] as object), status: 'idle' } }
+  fakeMachine(on, { surfaces: ['terminal'], extracted, registry })
+  let ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ type: 'Text', text: /DONE · CLOSE THIS / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /CLOSE THESE/ })).toBeUndefined()
+  expect(await ui.find({ key: 'close-all-done' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with two finished sessions the tray says "close these" and offers Close all', async ($, on) => {
+  fakeMachine(on, { surfaces: ['terminal'], ...twoDone() })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  expect(await ui.find({ type: 'Text', text: /DONE · CLOSE THESE / })).toBeDefined()
+  expect(await ui.find({ key: 'close-all-done' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Close asks the session to exit, drops it from the board, and closes its Ghostty terminal once it is gone', async ($, on) => {
+  const { extracted, registry } = twoDone()
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos', extracted, registry })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  m.hooks.onSleep = () => { delete registry['102.json'] } // the session exits while the board waits
+  await ui.press({ key: 'close-sess-b' })
+  expect(m.toasts.some(t => t.includes('Closing Landing page copy'))).toBe(true)
+  expect(await ui.find({ key: 'done-sess-b' })).toBeUndefined()
+  expect(await ui.find({ key: 'done-sess-a' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /CLOSE THIS / })).toBeDefined() // one left
+  await settle() // let the background wait finish
+  const close = m.runs.find(r => r[0] === 'osascript' && r.at(-1) === 'close')
+  expect(close?.slice(-2)).toEqual(['/dev/ttys016', 'close'])
+  expect((m.store.get('close-v1:sess-b') as any)?.gone).toBe(true) // kept until a refresh drops it
+  expect(await ui.find({ key: 'done-sess-b' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a session that will not close is reported, and its terminal is left alone', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos', ...twoDone() })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  await ui.press({ key: 'close-sess-b' })
+  await settle()
+  expect(m.toasts.some(t => t.includes("Landing page copy didn't close"))).toBe(true)
+  expect(m.runs.some(r => r[0] === 'osascript' && r.at(-1) === 'close')).toBe(false)
+  await ui.unmount()
+})
+
+test('a session the board asked to close runs /exit; others and stale requests do not', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  m.store.set('close-v1:sess-b', { atMs: NOW })
+  m.store.set('close-v1:self', { atMs: NOW - 10 * 60_000 }) // too old: the board gave up on it
+  const ui = await startAndSync($, 'terminal')
+  expect(m.commands).not.toContain('exit')
+  m.store.set('close-v1:self', { atMs: NOW })
+  await ui.press({ key: 'refresh' })
+  expect(m.commands.filter(c => c === 'exit')).toHaveLength(1)
+  await ui.press({ key: 'refresh' })
+  expect(m.commands.filter(c => c === 'exit')).toHaveLength(1) // once
+  await ui.unmount()
+})
+
+test('closing an unfinished session from its details asks first', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'] })
+  const ui = await startAndSync($, 'terminal')
+  await ui.press({ key: 'tab-projects' })
+  await ui.press({ key: 'open-sess-b' })
+  await ui.press({ key: 'close-d-sess-b' })
+  expect(m.store.has('close-v1:sess-b')).toBe(false)
+  expect(await ui.find({ type: 'Text', text: /still working\. Close anyway\?/ })).toBeDefined()
+  await ui.press({ key: 'close-no-sess-b' })
+  expect(await ui.find({ key: 'close-yes-sess-b' })).toBeUndefined()
+  await ui.press({ key: 'close-d-sess-b' })
+  await ui.press({ key: 'close-yes-sess-b' })
+  expect(m.toasts.some(t => t.includes('Closing Landing page copy'))).toBe(true)
+  await ui.unmount()
+})
+

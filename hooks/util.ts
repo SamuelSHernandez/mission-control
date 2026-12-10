@@ -1,4 +1,4 @@
-import type { Ask, Decision, Project } from '../types'
+import type { Account, Ask, Decision, Limit, Project } from '../types'
 import { ANSWER_HOLD_MS, MAX_DECISIONS } from './state'
 import type { Answered } from './state'
 
@@ -180,4 +180,27 @@ export function dedupeDecisions(list: Decision[]): Decision[] {
 export function wasAnswered(answered: Answered, sessionId: string, q: string, now: number): boolean {
   const a = answered[sessionId]
   return !!a && now - a.atMs <= ANSWER_HOLD_MS && overlap(words(a.q), words(q)) >= 0.6
+}
+
+// The account's usage limits, from the engine (resetsAt as ISO text) or from
+// the store (resetsMs), kept only when every figure is sane.
+export const toLimits = (v: unknown): Limit[] =>
+  (Array.isArray(v) ? v : [])
+    .map((x): Limit | null => {
+      if (!x || typeof x !== 'object') return null
+      const r = x as { kind?: unknown; percentUsed?: unknown; resetsAt?: unknown; resetsMs?: unknown }
+      const kind = str(r.kind).replace(/[^a-z0-9_]/gi, '').slice(0, 40)
+      const pct = Number(r.percentUsed)
+      if (!kind || !Number.isFinite(pct)) return null
+      const resetsMs = typeof r.resetsMs === 'number' ? r.resetsMs : typeof r.resetsAt === 'string' ? Date.parse(r.resetsAt) : NaN
+      const limit: Limit = { kind, percentUsed: Math.round(Math.min(Math.max(pct, 0), 999) * 10) / 10 }
+      if (Number.isFinite(resetsMs)) limit.resetsMs = resetsMs
+      return limit
+    })
+    .filter((x): x is Limit => x !== null)
+    .slice(0, 6)
+
+export const toAccount = (v: unknown): Account => {
+  const r = (v && typeof v === 'object' ? v : {}) as { limits?: unknown; atMs?: unknown }
+  return { limits: toLimits(r.limits), atMs: typeof r.atMs === 'number' && Number.isFinite(r.atMs) ? r.atMs : null }
 }

@@ -48,6 +48,19 @@ export type Activity = {
   workingSinceMs: number | null
 }
 
+/** One of the account's usage limits, as the last reply from Anthropic reported it. */
+export type Limit = {
+  /** Which window: `five_hour`, `seven_day`, or a gateway's `spend_limit`. */
+  kind: string
+  /** How much of it is used, 0 to 100 (past 100 on an exceeded spend limit). */
+  percentUsed: number
+  /** When it resets, in ms; absent when not reported. */
+  resetsMs?: number
+}
+
+/** The account's usage, the same for every session: the newest reading any session heard. */
+export type Account = { limits: Limit[]; atMs: number | null }
+
 export type Conflict = Ask & { id: string; sessionIds: string[]; kind: 'sessions' | 'decision' }
 
 export type Decision = {
@@ -81,15 +94,22 @@ export type Board = {
   queues: Record<string, Task[]>
   /** When each non-working session stopped, by session id. */
   idleSince: Record<string, number>
-  /** Time sessions spent waiting on the person today, finished waits only. */
-  waitedTodayMs: number
   /** Each session's own report of what it runs and spends, by session id. */
   activity: Record<string, Activity>
   /** Sessions the person pinned to keep their full cards. */
   pins: string[]
+  /** The account's usage limits, shared by every session. */
+  account: Account
 }
 
-export type View = { tab: 'decide' | 'projects' | 'decided'; open: string | null; query: string; expanded: string | null }
+export type View = {
+  tab: 'decide' | 'projects' | 'decided'
+  open: string | null
+  query: string
+  expanded: string | null
+  /** The session whose Close was pressed once on its details, waiting for the person to confirm. */
+  confirmClose: string | null
+}
 
 declare module 'claude-code' {
   interface PluginState {

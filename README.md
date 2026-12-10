@@ -68,11 +68,12 @@ From a folder (no install step, handy for trying changes): put this folder anywh
   - **Projects**: a tile per session, with its stage (Plan › Build › Test › Review › Ship), how long it has been idle, and its **Up next** tasks.
   - **Decided**: your decision record, as a chart and a timeline. If you change your mind, the new answer replaces the old one.
 - **The session you watch from isn't one of the sessions.** A session that opens `/mc` before you've asked it for anything is only watching, so it stays off the board instead of taking a slot from real work. Once you give it work, it joins the board. `/mc watch` makes a terminal the watch tower for good: the board fills it, and it stays off the board.
+- **Close finished sessions from the board.** The Done tray has Close for each session and Close all; a session that isn't finished closes from its details, after you confirm. It exits as if you typed `/exit`, so `claude --resume` can bring it back, and in Ghostty its tab closes too.
 - **Live status.** Each session reports the moment it starts working, asks a question, hits a permission prompt or finishes. You see it within seconds, and get a notification.
 - **Up next.** Queue tasks for a session; the next one starts the moment it finishes.
 - **Fewer stops.** Sessions are asked to finish everything that doesn't depend on your answer first, ask all their questions at once, and phrase each one so it stands alone.
 - **Conflict warnings** when two sessions change the same thing in incompatible ways, or one goes against a decision you made.
-- **Sessions waited N min on you today**: shown on the board, so you can see whether it's improving.
+- **Account usage**: on a subscription, your 5-hour and weekly limits as bars, with when each resets. On a pay-per-use API key, what the open sessions have cost so far. Dollar figures are hidden on a subscription, since it isn't billed per use.
 
 ## What it reads, what it sends, what it never does
 
@@ -161,7 +162,7 @@ Each session reports on itself the moment its state changes, into local storage 
 
 - It reads Claude Code's own session files, which aren't a published interface. If a future Claude Code version changes them, the board shows nothing rather than something wrong, until the plugin is updated.
 - Go to and tab names work in Ghostty (1.4 or later, on macOS). In other terminals a session is still told apart by its color and name under the prompt, but Go to can't bring its tab forward. The first Go to asks macOS to let Claude Code control Ghostty. A tab's name starts with ⚑ when its session needs you and ✓ when its work is finished; the `tabMarks` setting turns this off. A session's alerts come from its own terminal, so clicking one opens that tab (`notifyFromTerminal` turns this off).
-- The cost on a card is Claude Code's own estimate; your bill is the final word.
+- On a pay-per-use key, the cost on a card and the total under Account usage are Claude Code's own estimate; your bill is the final word. The usage limits are the last reading any session got with a reply, so with every session idle they can lag until one replies again (the board then says "as of" a time).
 
 ## Contributing
 
