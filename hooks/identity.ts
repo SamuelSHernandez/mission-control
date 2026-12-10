@@ -7,14 +7,15 @@ import type { Project } from '../types'
 import { rt } from './state'
 import { hash } from './util'
 
-// Mid-tone hues that read on dark and light terminals, with dark text on them.
-// Plain red and yellow are left out: the board uses them for "needs you".
-export const PALETTE = [
-  '#6cb6ff', '#3fc1a5', '#b392f0', '#f08fc0', '#f0a35e', '#9ccc65',
-  '#4dd0e1', '#d4a373', '#ff8a80', '#90a4ae', '#7986cb', '#c5e478',
-] as const
+// Each session's color and the emoji marker that shows it where text can't be
+// colored (tab names, notifications): six colors as circles, then the same
+// six as squares. Mid-tone, with dark text on them. Red and yellow are left
+// out: the board uses them for "needs you". The hex values match the emoji.
+export const MARKERS = ['🔵', '🟢', '🟣', '🟠', '🟤', '⚪', '🟦', '🟩', '🟪', '🟧', '🟫', '⬜'] as const
+const HUES = ['#3d9bff', '#34c759', '#b45fe0', '#ff9a1f', '#a8825c', '#e5e5ea']
+export const PALETTE = [...HUES, ...HUES] as const
 
-const COLORS_KEY = 'colors:v2' // sessionId → palette index, for the sessions open now
+const COLORS_KEY = 'colors:v3' // sessionId → palette index, for the sessions open now
 
 /** The repository a folder belongs to (a worktree counts as its main checkout); '' for a home folder, which is no project. */
 export function repoOf(cwd: string): string {
@@ -26,7 +27,13 @@ export function repoOf(cwd: string): string {
 /** A session's color: the one it was given, else a stable pick until it gets one. */
 export function colorOf(sessionId: string): string {
   const i = rt.colors[sessionId] ?? Number.parseInt(hash(sessionId), 36) % PALETTE.length
-  return PALETTE[i % PALETTE.length] ?? PALETTE[0]
+  return PALETTE[i % PALETTE.length] ?? HUES[0]!
+}
+
+/** A session's marker: the emoji of its color, circle or square. */
+export function markerOf(sessionId: string): string {
+  const i = rt.colors[sessionId] ?? Number.parseInt(hash(sessionId), 36) % PALETTE.length
+  return MARKERS[i % MARKERS.length] ?? MARKERS[0]
 }
 
 /** What a session is called: its task once a summary names it, else its repository, else a plain word. */

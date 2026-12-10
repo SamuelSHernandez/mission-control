@@ -90,7 +90,7 @@ export async function report($: Engine, patch: Partial<SelfReport>): Promise<voi
   const becameWaiting = (next.state === 'asking' || next.state === 'permission') && prior?.state !== next.state
   if (becameWaiting) {
     const name = next.project?.project ?? 'A session'
-    await notify($, `${name} needs you`, next.state === 'permission' ? `Approve ${next.permission} in that terminal` : next.asking?.q ?? 'It has a question')
+    await notify($, `${name} needs you`, next.state === 'permission' ? `Approve ${next.permission}` : next.asking?.q ?? 'It has a question', 'needs', { sessionId: rt.me, name })
   }
 }
 
@@ -174,12 +174,13 @@ export async function summarizeSelf($: Engine): Promise<void> {
     const wasAsking = current?.project?.ask?.q
     const wasState = current?.project?.state
     await report($, { project, state, asking: current?.state === 'asking' ? current.asking : null })
-    if (state === 'idle' && project.ask && project.ask.q !== wasAsking) await notify($, `${project.project} needs you`, project.ask.q)
+    const about = { sessionId: rt.me, name: project.project }
+    if (state === 'idle' && project.ask && project.ask.q !== wasAsking) await notify($, `${project.project} needs you`, project.ask.q, 'needs', about)
     else if (state === 'idle' && project.state !== wasState) {
       const alert = finishAlert(project)
-      if (alert) await notify($, alert.title, alert.body, alert.kind)
+      if (alert) await notify($, alert.title, alert.body, alert.kind, about)
     }
-    if (project.stuck && project.stuck !== current?.project?.stuck) await notify($, `${project.project} looks stuck`, project.stuck, 'stuck')
+    if (project.stuck && project.stuck !== current?.project?.stuck) await notify($, `${project.project} looks stuck`, project.stuck, 'stuck', about)
   } catch {
     /* the next turn tries again */
   } finally {
@@ -265,7 +266,8 @@ async function checkSelf($: Engine): Promise<void> {
   const remindMs = rt.settings.remindAfterMinutes * 60_000
   if (isWaiting(me) && (ask || me.state === 'permission') && remindMs > 0 && !me.reminded && waitedMs >= remindMs) {
     await report($, { reminded: true })
-    await notify($, `Still waiting · ${me.project?.project ?? 'a session'}`, me.state === 'permission' ? `Approve ${me.permission} in that session` : ask?.q ?? 'It needs you')
+    const name = me.project?.project ?? 'A session'
+    await notify($, `Still waiting · ${name}`, `Still waiting · ${me.state === 'permission' ? `Approve ${me.permission}` : ask?.q ?? 'It needs you'}`, 'needs', { sessionId: rt.me, name })
   }
 
   const autoMs = rt.settings.autoProceedMinutes * 60_000

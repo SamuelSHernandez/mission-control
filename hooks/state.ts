@@ -28,6 +28,7 @@ export type Settings = {
   bandHotkeys: boolean
   sessionLabel: boolean
   tabMarks: boolean
+  notifyFromTerminal: boolean
   sounds: boolean
 }
 export const readSettings = (o: PluginOptions): Settings => ({
@@ -42,6 +43,7 @@ export const readSettings = (o: PluginOptions): Settings => ({
   bandHotkeys: o.bandHotkeys !== false,
   sessionLabel: o.sessionLabel !== false,
   tabMarks: o.tabMarks !== false,
+  notifyFromTerminal: o.notifyFromTerminal !== false,
   sounds: o.sounds !== false,
 })
 const minutes = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 24 * 60) : fallback)

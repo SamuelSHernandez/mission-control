@@ -6,6 +6,7 @@ import type { Answered, CacheEntry, Lease, Resolved, StoredBoard } from './state
 import { forgetSelf, projectFrom, readAllSelf, selfCheck } from './live'
 import type { SelfReport } from './live'
 import { notify } from './notify'
+import type { About } from './notify'
 import { readAllQueues } from './queue'
 import { detectConflicts, extract } from './summarize'
 import { assignColors } from './identity'
@@ -221,8 +222,8 @@ export async function notifyNew($: Engine, prior: StoredBoard, projects: Project
   const wasWaiting = new Set(prior.projects.filter(p => p.ask).map(p => p.sessionId))
   const wasConflict = new Set(prior.conflicts.map(c => c.id))
   const fresh = [
-    ...projects.filter(p => p.ask && !wasWaiting.has(p.sessionId)).map(p => ({ title: `${p.project} needs you`, body: p.ask!.q })),
-    ...conflicts.filter(c => !wasConflict.has(c.id)).map(c => ({ title: 'Conflict between sessions', body: c.q })),
+    ...projects.filter(p => p.ask && !wasWaiting.has(p.sessionId)).map(p => ({ title: `${p.project} needs you`, body: p.ask!.q, about: { sessionId: p.sessionId, name: p.project } as About | undefined })),
+    ...conflicts.filter(c => !wasConflict.has(c.id)).map(c => ({ title: 'Conflict between sessions', body: c.q, about: undefined })),
   ]
-  for (const n of fresh.slice(0, 3)) await notify($, n.title, n.body)
+  for (const n of fresh.slice(0, 3)) await notify($, n.title, n.body, 'needs', n.about)
 }

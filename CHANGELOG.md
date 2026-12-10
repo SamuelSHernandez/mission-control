@@ -4,6 +4,8 @@ All notable changes. Versions follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+- **Color markers:** each session's color now matches an emoji marker: six circles (🔵 🟢 🟣 🟠 🟤 ⚪), then the same six colors as squares once more than six sessions are open. The marker leads the session's Ghostty tab name, its alerts and its card on the board, so the same session looks the same everywhere. Session colors change once with this update.
+- **Alerts open their session:** in Ghostty on macOS, a session's alert comes from its own terminal, so clicking it opens that tab instead of Script Editor. Alerts read at a glance: `🟠 iserve-mail  ⚑`. Turn this off with the `notifyFromTerminal` setting.
 - **Tab marks in Ghostty:** a session's tab name starts with ⚑ when it needs you and ✓ when its work is finished (ready to check or done), and the terminal bell rings when a mark appears, so Ghostty adds its 🔔 until you open the tab. The marks are plain symbols, never colors, so they don't clash with each session's color. Turn them off with the `tabMarks` setting.
 - The session you run `/mc` from no longer shows up on its own board. A session that opens `/mc` before doing any work is only watching, so it stays off the board until you give it work. `/mc watch` still makes a permanent watch tower.
 
