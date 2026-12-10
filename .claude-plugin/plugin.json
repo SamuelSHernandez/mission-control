@@ -76,6 +76,12 @@
       "description": "Show the session's repository in its own color, and what it is working on, on the line under the prompt. The board uses the same colors.",
       "default": true
     },
+    "tabMarks": {
+      "type": "boolean",
+      "title": "Mark tabs that need you",
+      "description": "Start a session's Ghostty tab name with ⚑ when it needs you and ✓ when its work is finished, and ring the terminal bell when a mark appears. Plain symbols, so they never clash with the session's color.",
+      "default": true
+    },
     "sounds": {
       "type": "boolean",
       "title": "Play a sound with each alert",

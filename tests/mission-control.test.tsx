@@ -945,6 +945,47 @@ test('red team: a project name cannot break out of the tab-naming script', async
   }
 })
 
+const tabNames = (m: { runs: string[][] }) => m.runs.filter(a => a[0] === 'osascript' && a.includes('name')).map(a => a.at(-1))
+const bells = (m: { runs: string[][] }) => m.runs.filter(a => a[0] === 'sh' && a.includes('/dev/ttys016'))
+const selfReport = (state: string, projectState: string) => ({
+  id: 'self', state, atMs: NOW, since: NOW, asking: null, permission: state === 'permission' ? 'Bash' : '', reminded: false, autoProceeded: '',
+  project: { sessionId: 'self', title: 'me', project: 'iserve-mail', goal: '', phase: 1, state: projectState, next: '', since: [], touches: [], ask: null, lastActiveMs: NOW, cwd: '/home/tester', transcript: '', readFp: '' },
+})
+
+test('a tab gains a plain ⚑ when its session needs the person, and the bell rings once', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  m.store.set('self-v1:self', selfReport('working', 'working'))
+  const ui = await startAndSync($, 'terminal')
+  expect(tabNames(m).every(n => !String(n).startsWith('⚑'))).toBe(true) // working: no mark
+  expect(bells(m)).toEqual([])
+  m.store.set('self-v1:self', selfReport('permission', 'working'))
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'refresh' })
+  expect(String(tabNames(m).at(-1))).toMatch(/^⚑ /)
+  expect(bells(m)).toHaveLength(1) // the same mark again rings nothing
+  const bell = bells(m)[0]!
+  expect(bell.at(-1)).toBe('/dev/ttys016') // the tty rides as an argument
+  await ui.unmount()
+})
+
+test('finished work wears ✓, and a mark there from the start rings nothing', async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  m.store.set('self-v1:self', selfReport('idle', 'done'))
+  const ui = await startAndSync($, 'terminal')
+  expect(tabNames(m).some(n => String(n).startsWith('✓ '))).toBe(true)
+  expect(bells(m)).toEqual([]) // a mark already there when the session opens rings nothing
+  await ui.unmount()
+})
+
+test('with tab marks off, the tab keeps its plain name', { options: { tabMarks: false } } as any, async ($, on) => {
+  const m = fakeMachine(on, { surfaces: ['terminal'], platform: 'macos' })
+  m.store.set('self-v1:self', selfReport('permission', 'working'))
+  const ui = await startAndSync($, 'terminal')
+  expect(tabNames(m).length).toBeGreaterThan(0)
+  expect(tabNames(m).every(n => !/^[⚑✓] /.test(String(n)))).toBe(true)
+  await ui.unmount()
+})
+
 test('finished sessions move to the Done tray, off the main cards', async ($, on) => {
   const extracted = { ...EXTRACTED, site: { ...(EXTRACTED.site as object), state: 'done', next: 'Nothing left' } }
   const registry = { ...REGISTRY, '102.json': { ...(REGISTRY['102.json'] as object), status: 'idle' } } // a busy session reads as working

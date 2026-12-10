@@ -6,6 +6,8 @@ import type { EngineInterface as Engine } from 'claude-code'
 import { listSessions } from './sessions'
 import { readBoard, rt } from './state'
 import { labelOf } from './identity'
+import { readSelf } from './live'
+import type { Project } from '../types'
 
 // Finds the Ghostty terminal on argv's tty and runs one of two acts on it:
 // "focus" selects its tab and brings its window forward; "name" sets its
@@ -69,18 +71,50 @@ export async function jumpTo($: Engine, sessionId: string): Promise<boolean> {
   return tty ? ghostty($, [tty, 'focus']) : false
 }
 
+// What a tab's name starts with, so the tab bar shows which sessions want the
+// person. Plain white symbols, never colors: color belongs to the project.
+export const TAB_MARK: Partial<Record<Project['state'], string>> = { needs_you: '⚑', review: '✓', done: '✓' }
+
+/** This session's state as the tab should show it: its own live report first, then the board. */
+async function myState($: Engine): Promise<Project['state'] | null> {
+  const me = await readSelf($, rt.me)
+  if (me?.state === 'working') return 'working'
+  if (me?.state === 'asking' || me?.state === 'permission') return 'needs_you'
+  const b = await readBoard($)
+  return (b.projects.find(p => p.sessionId === rt.me) ?? me?.project)?.state ?? null
+}
+
 /**
  * Names this session's Ghostty tab after what it is doing (the tower, after
- * itself). Each new name is tried once, so a session outside Ghostty asks
- * nothing again until its name changes.
+ * itself), with a mark in front when it needs the person or is finished. Each
+ * new name is tried once, so a session outside Ghostty asks nothing again
+ * until its name changes. Gaining a mark rings the terminal bell, so Ghostty
+ * adds its bell to the tab until the person opens it.
  */
 export async function nameMyTab($: Engine): Promise<void> {
   if (!rt.settings.sessionLabel || !rt.me) return
   const b = await readBoard($)
-  const name = rt.isTower ? '◆ Mission Control' : labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd).name
-  if (!name || name === rt.tabName) return
+  const label = rt.isTower ? '◆ Mission Control' : labelOf(b.projects.find(p => p.sessionId === rt.me), rt.myCwd).name
+  if (!label) return
+  const mark = rt.isTower || !rt.settings.tabMarks ? '' : TAB_MARK[(await myState($)) ?? 'working'] ?? ''
+  const name = (mark ? `${mark} ${label}` : label).slice(0, 60)
+  if (name === rt.tabName) return
+  const first = !rt.tabName
+  const rang = mark && mark !== rt.tabMark && !first
   rt.tabName = name
+  rt.tabMark = mark
   const me = (await listSessions($)).find(s => s.id === rt.me)
   const tty = me?.pid ? await ttyOfPid($, me.pid) : null
-  if (tty) await ghostty($, [tty, 'name', name.slice(0, 60)])
+  if (!tty) return
+  await ghostty($, [tty, 'name', name])
+  if (rang) await ringBell($, tty)
+}
+
+/** Rings the bell on a terminal: one BEL byte written to its tty, the path passed as an argument. */
+async function ringBell($: Engine, tty: string): Promise<void> {
+  try {
+    await $.process.run(['sh', '-c', 'printf \'\\a\' > "$1"', 'sh', tty])
+  } catch {
+    /* the terminal closed */
+  }
 }

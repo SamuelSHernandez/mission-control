@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org).
 
 ## Unreleased
 
+- **Tab marks in Ghostty:** a session's tab name starts with ⚑ when it needs you and ✓ when its work is finished (ready to check or done), and the terminal bell rings when a mark appears, so Ghostty adds its 🔔 until you open the tab. The marks are plain symbols, never colors, so they don't clash with each session's color. Turn them off with the `tabMarks` setting.
 - The session you run `/mc` from no longer shows up on its own board. A session that opens `/mc` before doing any work is only watching, so it stays off the board until you give it work. `/mc watch` still makes a permanent watch tower.
 
 ## 0.3.0

@@ -27,6 +27,7 @@ export type Settings = {
   remindAfterMinutes: number
   bandHotkeys: boolean
   sessionLabel: boolean
+  tabMarks: boolean
   sounds: boolean
 }
 export const readSettings = (o: PluginOptions): Settings => ({
@@ -40,6 +41,7 @@ export const readSettings = (o: PluginOptions): Settings => ({
   remindAfterMinutes: minutes(o.remindAfterMinutes, 15),
   bandHotkeys: o.bandHotkeys !== false,
   sessionLabel: o.sessionLabel !== false,
+  tabMarks: o.tabMarks !== false,
   sounds: o.sounds !== false,
 })
 const minutes = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 24 * 60) : fallback)
@@ -97,6 +99,7 @@ export const rt = {
   towerUntilWork: false, // it became the tower by opening /mc first; its first prompt puts it back on the board
   agents: new Set<string>(), // subagents running in this session now
   tabName: '', // what this session last named its terminal tab
+  tabMark: '', // the status mark at the front of that name, '' for none
   seen: null as { atMs: number; states: Record<string, string>; stuck: string[] } | null, // the board as the person last saw it
 }
 
